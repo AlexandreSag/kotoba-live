@@ -1,0 +1,15 @@
+[package]
+name = "kotoba-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Command-line interface and benchmarks for the Kotoba Live engine"
+
+[[bin]]
+name = "kotoba"
+path = "src/main.rs"
+
+[dependencies]
+kotoba-core = { path = "../kotoba-core" }
+serde.workspace = true
+serde_json.workspace = true

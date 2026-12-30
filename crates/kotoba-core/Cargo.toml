@@ -1,0 +1,32 @@
+[package]
+name = "kotoba-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Local-first transcription, translation and subtitle engine for Kotoba Live"
+
+[dependencies]
+tinyasr = { path = "../../vendor/tinyasr" }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+chrono.workspace = true
+uuid.workspace = true
+flate2 = "1"
+sha2 = "0.10"
+hex = "0.4"
+ureq = { version = "2.12", default-features = false, features = ["tls", "json"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
+tokenizers = { version = "0.23", default-features = false, features = ["fancy-regex"] }
+ort = { version = "=2.0.0-rc.15", default-features = false, features = ["std", "ndarray", "download-binaries", "copy-dylibs", "api-31", "tls-rustls"] }
+regex = "1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[features]
+default = []
+# Build with a CUDA-enabled ONNX Runtime (requires NVIDIA drivers / CUDA runtime).
+gpu-cuda = ["ort/cuda"]
+# Build with DirectML for Windows GPUs (bundles DirectML.dll next to the app).
+gpu-directml = ["ort/directml"]

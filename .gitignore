@@ -1,0 +1,29 @@
+# Rust
+/target
+**/*.rs.bk
+Cargo.lock.orig
+
+# Node
+node_modules/
+dist/
+*.tsbuildinfo
+
+# Tauri
+src-tauri/gen/
+
+# Local runtime data & downloaded models
+.kotoba/
+*.log
+*.pid
+
+# Test/benchmark outputs
+/benchmarks/out/
+/tests/out/
+/tmp/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
