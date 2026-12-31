@@ -324,6 +324,9 @@ fn build_and_play(
     let resampler = Arc::new(Mutex::new(StreamResampler::new_to_target(rate)));
     let err_tx = tx.clone();
     let err_fn = move |e: CpalError| {
+        if is_transient_capture_error(e.kind()) {
+            return;
+        }
         let _ = err_tx.send(CaptureMsg::Error(format!("capture stream error: {e}")));
     };
     let stream = match format {
@@ -342,6 +345,17 @@ fn build_and_play(
         .play()
         .map_err(|e| format!("cannot start audio stream: {e}"))?;
     Ok(stream)
+}
+
+/// Errors that do not invalidate the capture stream.
+///
+/// * **Xrun** — WASAPI loopback reports `AUDCLNT_BUFFERFLAGS_DATA_DISCONTINUITY` whenever
+///   playback starts, pauses, seeks or the shared audio engine wakes up; the stream keeps
+///   delivering audio afterwards, so aborting the session on it (as 0.2.2 did) breaks
+///   system-audio capture on Windows as soon as a video starts playing.
+/// * **DeviceChanged** — CPAL rerouted the default endpoint and the stream follows it.
+fn is_transient_capture_error(kind: cpal::ErrorKind) -> bool {
+    matches!(kind, cpal::ErrorKind::Xrun | cpal::ErrorKind::DeviceChanged)
 }
 
 fn build_typed<T>(
@@ -439,4 +453,19 @@ fn start_test_feeder(path: String, tx: mpsc::Sender<CaptureMsg>) -> Result<Captu
         stop,
         join: Some(join),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cpal::ErrorKind;
+
+    #[test]
+    fn loopback_discontinuities_are_not_fatal() {
+        assert!(is_transient_capture_error(ErrorKind::Xrun));
+        assert!(is_transient_capture_error(ErrorKind::DeviceChanged));
+        assert!(!is_transient_capture_error(ErrorKind::DeviceNotAvailable));
+        assert!(!is_transient_capture_error(ErrorKind::StreamInvalidated));
+        assert!(!is_transient_capture_error(ErrorKind::PermissionDenied));
+    }
 }
