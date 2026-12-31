@@ -1,8 +1,8 @@
 name: Release
 
 on:
-  push:
-    tags: ["v*"]
+  # Releases are cut from main through workflow_dispatch; publishing the draft
+  # release must not start a second build (tag pushes are created at publish time).
   workflow_dispatch:
     inputs:
       platform:
