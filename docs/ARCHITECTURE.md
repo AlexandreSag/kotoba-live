@@ -32,6 +32,8 @@ React/TypeScript interface.
 | `crates/kotoba-cli/` | `kotoba` command line tool (doctor, models, transcribe, translate, burn, bench) |
 | `src-tauri/` | Tauri 2 backend: commands, state, live worker, capture, jobs, shortcuts, overlay, bundling |
 | `src/` | React 19 + TypeScript interface (main window + transparent overlay) |
+| `assets/` | Brand source: `icon.svg` (Fuji Caption, also the README hero and the `tauri icon` input) |
+| `public/` | Static web assets (`favicon.svg`) |
 | `vendor/tinyasr/` | TinyASR v10 source, vendored and pinned (Apache-2.0) |
 | `scripts/` | Model manifest generator, sidecar preparation, benchmark helpers |
 | `docs/` | Architecture, models, benchmarks |
@@ -77,9 +79,24 @@ React/TypeScript interface.
 | `lib/` | Tauri API wrapper, types, formatting, subtitle style computation, error localisation |
 | `i18n/index.tsx` | Complete FR / EN / JA dictionaries (type-checked key parity, runtime parity test) |
 | `components/` | Title bar, sidebar, UI primitives, subtitle renderer, level meter, export / burn modals |
+| `assets/brand/` | Fuji Caption tile SVGs (`original` / `minimal` × light / dark) used by `BrandMark` |
 | `pages/` | Live, Import, Editor, History, Models, Settings |
 | `OverlayApp.tsx` | Transparent always-on-top overlay window |
 | `styles/` | Design tokens, base, components, layout, pages, overlay |
+
+### Branding
+
+Every surface uses one mark — **Fuji Caption**: a rising vermilion sun behind Mount Fuji
+with two overlapping bilingual caption cards (`src/assets/brand/`).
+
+- `original` carries the 日本語 / English lettering. It is the app and installer icon
+  (`assets/icon.svg`, regenerated into `src-tauri/icons/` with
+  `npx tauri icon assets/icon.svg`), the README hero and the 72 px splash tile.
+- `minimal` replaces the lettering with rounded caption bars for small sizes: the 24 px
+  title-bar mark and the browser favicon (`public/favicon.svg`).
+- Both ship as light (cream tile) and dark (navy tile) artwork. `BrandMark`
+  (`src/components/BrandMark.tsx`) renders both and `.brand-mark` in `styles/layout.css`
+  shows the one matching the resolved `data-theme` on the document root.
 
 ## Data flows
 

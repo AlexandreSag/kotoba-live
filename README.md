@@ -29,9 +29,10 @@
   them. Once installed, the app works fully offline.
 - **Private by design** — audio, transcripts, history and models never leave the machine.
   The only network access is the explicit model download you start.
-- **Premium interface** — a warm “Sumi & Vermilion” design language in light and dark
-  themes, French / English / Japanese UI, keyboard-first, with Lucide icons and fluid
-  motion.
+- **Premium interface** — a warm “Sumi & Vermilion” design language built around one
+  unified **Fuji Caption** mark (rising sun, Mount Fuji, bilingual caption cards) on every
+  surface — app icon, splash screen, title bar and favicon — in light and dark themes,
+  French / English / Japanese UI, keyboard-first, with Lucide icons and fluid motion.
 - **Native speed** — Rust engine, TinyASR INT4 SIMD recognition (~20–40× faster than real
   time on CPU after load), ONNX Runtime translation with optional GPU acceleration
   (DirectML on Windows, CUDA builds on Linux — 2.0–2.7× faster warm translation measured on
@@ -409,7 +410,8 @@ They are inert unless set.
 crates/kotoba-core/     engine library: ASR, LID, translation, media, formats, history, models
 crates/kotoba-cli/      `kotoba` command-line front end
 src-tauri/              Tauri 2 desktop shell (capture, live, jobs, overlay, updater, commands)
-src/                    React 19 + TypeScript UI (pages, components, state, i18n, styles)
+src/                    React 19 + TypeScript UI (pages, components, state, i18n, styles, brand tiles)
+assets/                 Fuji Caption icon source (icon.svg → src-tauri/icons/ via `npx tauri icon`)
 vendor/tinyasr/         pinned TinyASR source (excluded from the workspace)
 scripts/                Docker builder, sidecar prep, Tauri before-build hook, benchmark wrapper, manifest tool
 docs/                   architecture, model catalogue, benchmarks, screenshots
