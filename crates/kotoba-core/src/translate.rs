@@ -10,6 +10,7 @@
 //! when the crate is built with `gpu-cuda` / `gpu-directml`, on a GPU execution provider.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
@@ -129,13 +130,33 @@ fn shared_env() -> Result<ort::environment::Environment> {
     if let Some(env) = ENV.get() {
         return Ok(env.clone());
     }
-    let env = ort::init()
-        .with_name("Kotoba Live")
+    let mut builder = ort::init().with_name("Kotoba Live");
+    // Opt-in runtime diagnostics: `KOTOBA_ORT_LOG=1` streams ONNX Runtime verbose logs
+    // (execution provider registration, node placement, graph optimisations) to stderr.
+    if std::env::var_os("KOTOBA_ORT_LOG").is_some() {
+        builder = builder.with_logger(Arc::new(
+            |level: ort::logging::LogLevel,
+             category: &str,
+             id: &str,
+             code_location: &str,
+             message: &str| {
+                eprintln!(
+                    "[ort {level:?}] {category} ({id}) {code_location}: {}",
+                    message.trim_end()
+                );
+            },
+        ));
+    }
+    let env = builder
         .build()
         .map_err(|e| translation_err(format!("ONNX Runtime init: {e}")))?;
     let _ = ENV.set(env.clone());
     Ok(env)
 }
+
+/// Version of the ONNX Runtime prebuilt bundle linked through `ort` (pinned in
+/// `Cargo.toml`; `ort-sys` downloads the matching pyke.io 1.31.0 archive).
+const ORT_RUNTIME: &str = "ONNX Runtime 1.31.0 (ort 2.0.0-rc.15)";
 
 /// Capabilities of the linked ONNX Runtime build.
 pub fn capabilities() -> TranslationCapabilities {
@@ -148,7 +169,26 @@ pub fn capabilities() -> TranslationCapabilities {
     TranslationCapabilities {
         gpu_backend: gpu,
         cpu_threads: crate::asr::auto_threads(),
-        runtime: format!("ONNX Runtime (ort {})", env!("CARGO_PKG_VERSION")),
+        runtime: ORT_RUNTIME.to_string(),
+    }
+}
+
+/// Set once a GPU execution provider fails to start, so `auto` sessions after the first
+/// failure go straight to the CPU instead of paying the failed initialisation again.
+static GPU_UNAVAILABLE: AtomicBool = AtomicBool::new(false);
+
+/// Decide how a translation session should pick its execution hardware.
+///
+/// Returns `(try_gpu, allow_cpu_fallback)`:
+/// * `auto` uses the GPU whenever this build ships a GPU provider; if the provider
+///   cannot start (no compatible GPU, driver issue) the session silently runs on CPU.
+/// * `gpu` requires the GPU provider and surfaces its error.
+/// * `cpu` (and the default) never requests a GPU provider.
+fn resolve_device(requested: &str, gpu_compiled: bool) -> (bool, bool) {
+    match requested {
+        "gpu" => (gpu_compiled, false),
+        "cpu" => (false, false),
+        _ => (gpu_compiled, gpu_compiled),
     }
 }
 
@@ -167,13 +207,13 @@ fn build_session(path: &std::path::Path, threads: usize, device: &str) -> Result
     #[cfg(feature = "gpu-cuda")]
     if want_gpu {
         builder = builder
-            .with_execution_providers([ort::ep::CUDAExecutionProvider::default().build()])
+            .with_execution_providers([ort::ep::CUDA::default().build().error_on_failure()])
             .map_err(|e| translation_err(format!("CUDA execution provider: {e}")))?;
     }
     #[cfg(feature = "gpu-directml")]
     if want_gpu {
         builder = builder
-            .with_execution_providers([ort::ep::DirectML::default().build()])
+            .with_execution_providers([ort::ep::DirectML::default().build().error_on_failure()])
             .map_err(|e| translation_err(format!("DirectML execution provider: {e}")))?;
     }
     #[cfg(not(any(feature = "gpu-cuda", feature = "gpu-directml")))]
@@ -359,21 +399,46 @@ impl LoadedSession {
         } else {
             config.threads as usize
         };
-        let device = if config.device == "gpu" && capabilities().gpu_backend.is_some() {
-            "gpu"
+        let gpu_compiled = capabilities().gpu_backend.is_some();
+        let (want_gpu, allow_cpu_fallback) = resolve_device(&config.device, gpu_compiled);
+        let skip_gpu = allow_cpu_fallback && GPU_UNAVAILABLE.load(AtomicOrdering::Relaxed);
+        let encoder_path = dir.join("onnx/encoder_model_quantized.onnx");
+        let decoder_path = dir.join("onnx/decoder_model_merged_quantized.onnx");
+        let (encoder, decoder) = if want_gpu && !skip_gpu {
+            match (
+                build_session(&encoder_path, threads, "gpu"),
+                build_session(&decoder_path, threads, "gpu"),
+            ) {
+                (Ok(encoder), Ok(decoder)) => (encoder, decoder),
+                (enc, dec) => {
+                    let failure = match (enc, dec) {
+                        (Err(e), _) => e,
+                        (_, Err(e)) => e,
+                        _ => unreachable!("a GPU session is failing in this branch"),
+                    };
+                    GPU_UNAVAILABLE.store(true, AtomicOrdering::Relaxed);
+                    if allow_cpu_fallback {
+                        (
+                            build_session(&encoder_path, threads, "cpu")?,
+                            build_session(&decoder_path, threads, "cpu")?,
+                        )
+                    } else {
+                        let detail = match &failure {
+                            KotobaError::Translation(msg) => msg.clone(),
+                            other => other.to_string(),
+                        };
+                        return Err(translation_err(format!(
+                            "GPU acceleration is unavailable: {detail}; switch the translation device to Automatic or CPU in Settings"
+                        )));
+                    }
+                }
+            }
         } else {
-            "cpu"
+            (
+                build_session(&encoder_path, threads, "cpu")?,
+                build_session(&decoder_path, threads, "cpu")?,
+            )
         };
-        let encoder = build_session(
-            &dir.join("onnx/encoder_model_quantized.onnx"),
-            threads,
-            device,
-        )?;
-        let decoder = build_session(
-            &dir.join("onnx/decoder_model_merged_quantized.onnx"),
-            threads,
-            device,
-        )?;
         let decoder_inputs: Vec<String> = decoder
             .inputs()
             .iter()
@@ -1143,5 +1208,25 @@ mod tests {
             assert_eq!(caps.gpu_backend, None);
         }
         assert!(caps.cpu_threads >= 1);
+        assert!(
+            caps.runtime.contains("ONNX Runtime 1.31"),
+            "{}",
+            caps.runtime
+        );
+    }
+
+    #[test]
+    fn device_resolution_covers_every_preference() {
+        // CPU-only build: GPU is never requested, whatever the preference.
+        assert_eq!(resolve_device("auto", false), (false, false));
+        assert_eq!(resolve_device("cpu", false), (false, false));
+        assert_eq!(resolve_device("gpu", false), (false, false));
+        // GPU-capable build: auto tries the GPU and may fall back to the CPU;
+        // cpu stays on the CPU; gpu requires the provider and reports failure.
+        assert_eq!(resolve_device("auto", true), (true, true));
+        assert_eq!(resolve_device("cpu", true), (false, false));
+        assert_eq!(resolve_device("gpu", true), (true, false));
+        // Unknown values behave like auto.
+        assert_eq!(resolve_device("", true), (true, true));
     }
 }
