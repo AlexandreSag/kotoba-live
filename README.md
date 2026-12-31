@@ -377,7 +377,7 @@ verified build are kept in `artifacts/` (ignored by git).
 | --- | --- | --- |
 | Frontend typecheck | `npm run typecheck` | clean |
 | Frontend unit tests (Vitest) | `npm test` | 56 passed in 5 files |
-| Rust core + CLI tests | `cargo test -p kotoba-core -p kotoba-cli` | 63 passed |
+| Rust core + CLI tests | `cargo test -p kotoba-core -p kotoba-cli` | 64 passed |
 | Lint / format | `cargo fmt --all -- --check` · `cargo clippy -p kotoba-core -p kotoba-cli --all-targets -- -D warnings` | clean |
 | Desktop check | `cargo check -p kotoba-live` (CI installs Tauri deps first) | clean |
 

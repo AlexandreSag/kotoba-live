@@ -269,12 +269,16 @@ Browser media access is restricted to files explicitly authorised by `probe_medi
   Runtime diagnostics (provider registration, node placement) to stderr.
   The quantised translation models mix ops handled by the GPU provider with ops that fall
   back to the CPU (`MatMulInteger` / `DynamicQuantizeLinear` on the CUDA EP), so placement
-  is hybrid; see [BENCHMARKS.md](BENCHMARKS.md#gpu-translation-cuda) for measured numbers.
+  is hybrid. On GPU providers the session's intra-op thread pool is capped at 4 threads
+  (the fallback ops and graph I/O only) so the live recogniser keeps CPU cores without
+  oversubscription; see [BENCHMARKS.md](BENCHMARKS.md#gpu-translation-cuda) and the live
+  GPU utilisation section for measured numbers.
 - **Burn-in** selects hardware H.264 encoders (`h264_nvenc`, `h264_qsv`, `h264_amf`,
   `h264_videotoolbox`) when the user chooses one; the encoder name is validated against
   an allow-list before being passed to FFmpeg and falls back to `libx264` otherwise.
-  NVENC runs with `-preset p5 -rc vbr -cq <crf>` (constant-quality VBR), keeping the
-  subtitles filter on CPU frames while the H.264 encode runs on the GPU.
+  NVENC runs with `-preset p4 -tune hq -rc vbr -b:v 0 -cq <crf> -pix_fmt yuv420p`
+  (constant-quality VBR; ~36 % faster than `p5` at the same output size on an RTX 3060),
+  keeping the subtitles filter on CPU frames while the H.264 encode runs on the GPU.
 - **TinyASR Japanese patches** (local vendor patches, `vendor/tinyasr`): Japanese models
   emit space-less text as one "word", so Japanese is treated as character units (one
   timed unit per character) for sentence freezing, cue timing and display; Japanese
@@ -345,7 +349,7 @@ In-app updates use `tauri-plugin-updater` against the public GitHub release feed
 
 ## Testing and benchmarks
 
-- `cargo test -p kotoba-core -p kotoba-cli` — 63 unit tests covering settings, text
+- `cargo test -p kotoba-core -p kotoba-cli` — 64 unit tests covering settings, text
   segmentation, formats, resampler, WAV, model manifest/download, history, ASR/translation
   helpers, hardware-encoder argument selection, GPU device resolution and error codes.
 - `npm test` — Vitest suites for formatting, subtitle style computation, error mapping,
@@ -355,7 +359,11 @@ In-app updates use `tauri-plugin-updater` against the public GitHub release feed
   `KOTOBA_START_ROUTE` / `KOTOBA_AUTOSTART_LIVE` drive the UI in Xvfb. The real system
   audio path (`pulseaudio` monitor stream) was exercised with a PulseAudio null sink fed
   by `paplay` playing YouTube audio, measuring speech-to-display latency from the trace
-  (`KOTOBA_TRACE`) against the played WAV aligned to the app recording. `KOTOBA_ORT_LOG=1`
-  prints ONNX Runtime provider registration and node placement for GPU diagnostics.
+  (`KOTOBA_TRACE`) against the played WAV aligned to the app recording; the trace also
+  yields the speech → capture → queue → recognition decomposition, first-display partial
+  latency, sentence-freeze and commit-translation metrics. NVML sampling (GPU utilisation,
+  memory, power) and hardware-encoder benchmarks are documented in
+  [BENCHMARKS.md](BENCHMARKS.md). `KOTOBA_ORT_LOG=1` prints ONNX Runtime provider
+  registration and node placement for GPU diagnostics.
 - `scripts/bench.sh` runs the `kotoba bench` command against real models and writes
   reproducible numbers (see `docs/BENCHMARKS.md`).
