@@ -24,6 +24,8 @@ import type {
   Transcript,
   TranscribeFileRequest,
   TranslationCapabilities,
+  UpdateCheck,
+  UpdateInfo,
 } from "./types";
 
 async function call<T>(cmd: string, args?: Record<string, unknown>): Promise<T> {
@@ -75,6 +77,9 @@ export const api = {
   openInBrowser: (url: string) => call<void>("open_in_browser", { url }),
   translationLanguages: () => call<{ code: string; name: string }[]>("translation_languages"),
   uiLanguages: () => call<LanguageEntry[]>("ui_languages"),
+
+  updateCheck: () => call<UpdateCheck>("update_check"),
+  updateInstall: () => call<UpdateInfo>("update_install"),
 };
 
 export type { DownloadProgress, JobProgress, SubtitleStyle };

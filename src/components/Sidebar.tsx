@@ -21,7 +21,7 @@ const SYSTEM_NAV: NavDef[] = [
 ];
 
 export function Sidebar() {
-  const { route, navigate, t, models, overlay, live, editor, editorDirty, setOverlayVisible, info } = useApp();
+  const { route, navigate, t, models, overlay, live, editor, editorDirty, setOverlayVisible, info, updateAvailable } = useApp();
   const installedCount = models.filter((m) => m.installed).length;
   const liveActive = live.status !== "idle" && live.status !== "error";
 
@@ -65,6 +65,7 @@ export function Sidebar() {
               <Icon size={17} strokeWidth={1.8} />
               <span>{t(item.labelKey)}</span>
               {item.route === "models" && installedCount > 0 ? <span className="nav-item-badge is-soft">{installedCount}</span> : null}
+              {item.route === "settings" && updateAvailable ? <span className="nav-item-dot" title={t("update.navBadge")} /> : null}
             </button>
           );
         })}
@@ -96,7 +97,7 @@ export function Sidebar() {
       </div>
 
       <div className="sidebar-foot">
-        <span>v{info.version || "0.1.0"}</span>
+        <span>v{info.version || "0.2.0"}</span>
         <span>{info.arch}</span>
       </div>
     </aside>

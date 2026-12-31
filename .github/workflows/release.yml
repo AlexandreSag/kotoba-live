@@ -32,7 +32,7 @@ jobs:
           node -e '
           const platform = process.env.PLATFORM || "all";
           const all = [
-            { name: "Linux x64", platform: "ubuntu-22.04", args: "--bundles deb,appimage", group: "linux" },
+            { name: "Linux x64", platform: "ubuntu-24.04", args: "--bundles deb,appimage", group: "linux" },
             { name: "Windows x64", platform: "windows-latest", args: "--features gpu-directml --bundles nsis", group: "windows" },
             { name: "macOS (Apple Silicon)", platform: "macos-14", args: "--bundles app,dmg", group: "macos" },
             { name: "macOS (Intel)", platform: "macos-13", args: "--bundles app,dmg", group: "macos" }
@@ -86,6 +86,8 @@ jobs:
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: v__VERSION__
           releaseName: "Kotoba Live v__VERSION__"
@@ -95,10 +97,13 @@ jobs:
             - Live transcription (microphone + system audio) with bilingual overlay
             - File import, transcript editor, SRT/VTT/TXT/JSON export and subtitle burn-in
             - GPU-accelerated translation (DirectML on Windows, CUDA builds on Linux) with automatic CPU fallback
+            - Signed in-app updates: the app checks for new versions at startup and can install them from Settings
             - On-demand verified model downloads; 100% offline after installation
             - Interface available in French, English and Japanese
 
             Download the installer for your platform below. Models are downloaded from inside the app.
           releaseDraft: true
           prerelease: false
+          includeUpdaterJson: true
+          updaterJsonPreferNsis: true
           args: ${{ matrix.args }}

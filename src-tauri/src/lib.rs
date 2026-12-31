@@ -7,6 +7,7 @@ mod jobs;
 mod live;
 mod shortcuts;
 mod state;
+mod updater;
 mod windows;
 
 use std::sync::atomic::Ordering;
@@ -22,6 +23,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_global_shortcut::Builder::new().build())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
             let handle = app.handle().clone();
             let state = AppState::initialize(&handle)
@@ -99,6 +101,8 @@ pub fn run() {
             commands::translation_languages,
             commands::ui_languages,
             commands::audio_sources,
+            updater::update_check,
+            updater::update_install,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Kotoba Live")

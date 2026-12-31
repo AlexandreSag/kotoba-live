@@ -4,6 +4,7 @@ import {
   Check,
   CheckCircle2,
   Cpu,
+  Download,
   ExternalLink,
   FolderOpen,
   HardDrive,
@@ -15,19 +16,21 @@ import {
   Moon,
   Palette,
   Radio,
+  RefreshCw,
   RotateCcw,
   Sun,
   Trash2,
   Type,
 } from "lucide-react";
+import { listen } from "@tauri-apps/api/event";
 import { useApp } from "../state/AppContext";
 import { SubtitleStage } from "../components/SubtitleStage";
 import { ColorField, ConfirmDialog, Select, Segmented, Slider, Spinner, SwitchRow } from "../components/ui";
 import { api } from "../lib/api";
-import { describeError } from "../lib/errors";
-import { acceleratorFromEvent, formatClock, formatPercent, formatShortcut } from "../lib/format";
+import { describeError, type DescribedError } from "../lib/errors";
+import { acceleratorFromEvent, formatBytes, formatClock, formatDate, formatPercent, formatShortcut } from "../lib/format";
 import { sampleCue } from "../lib/subtitle";
-import type { AppSettings, SubtitleStyle, ThemeMode, UiLanguage } from "../lib/types";
+import type { AppSettings, SubtitleStyle, ThemeMode, UiLanguage, UpdateProgress } from "../lib/types";
 
 const DEFAULT_STYLE: SubtitleStyle = {
   fontFamily: "inter",
@@ -66,6 +69,7 @@ const NAV: { id: string; labelKey: string; icon: typeof Palette }[] = [
   { id: "translation", labelKey: "settings.section.translation", icon: Languages },
   { id: "shortcuts", labelKey: "settings.section.shortcuts", icon: Keyboard },
   { id: "storage", labelKey: "settings.section.storage", icon: HardDrive },
+  { id: "updates", labelKey: "settings.section.updates", icon: RefreshCw },
   { id: "about", labelKey: "settings.section.about", icon: Info },
 ];
 
@@ -86,12 +90,19 @@ export function SettingsPage() {
     refreshHistoryStats,
     toast,
     navigate,
+    updateAvailable,
+    setUpdateAvailable,
   } = app;
 
   const [activeSection, setActiveSection] = useState("appearance");
   const [saveState, setSaveState] = useState<"idle" | "saving" | "saved">("idle");
   const [clearHistoryOpen, setClearHistoryOpen] = useState(false);
   const [clearingHistory, setClearingHistory] = useState(false);
+  const [updateStatus, setUpdateStatus] = useState<"idle" | "checking" | "uptodate" | "error">("idle");
+  const [updateError, setUpdateError] = useState<DescribedError | null>(null);
+  const [updateProgress, setUpdateProgress] = useState<UpdateProgress | null>(null);
+  const updateInstallingRef = useRef(false);
+  const updateUnlistenRef = useRef<(() => void) | null>(null);
   const contentRef = useRef<HTMLDivElement>(null);
   const saveTimer = useRef<number | null>(null);
 
@@ -104,6 +115,8 @@ export function SettingsPage() {
   useEffect(() => {
     return () => {
       if (saveTimer.current) window.clearTimeout(saveTimer.current);
+      updateUnlistenRef.current?.();
+      updateUnlistenRef.current = null;
     };
   }, []);
 
@@ -114,6 +127,51 @@ export function SettingsPage() {
     },
     [updateSettings, touch],
   );
+
+  const updateStage = updateProgress?.stage ?? null;
+  const updateInstalling = updateStage === "downloading" || updateStage === "installing" || updateStage === "restarting";
+  const updateBusy = updateStatus === "checking" || updateInstalling;
+
+  const checkUpdates = useCallback(async () => {
+    setUpdateStatus("checking");
+    setUpdateError(null);
+    try {
+      const res = await api.updateCheck();
+      setUpdateAvailable(res.update);
+      setUpdateStatus(res.update ? "idle" : "uptodate");
+    } catch (err) {
+      setUpdateStatus("error");
+      setUpdateError(describeError(err, t));
+    }
+  }, [setUpdateAvailable, t]);
+
+  const installUpdate = useCallback(async () => {
+    if (updateInstallingRef.current) return;
+    updateInstallingRef.current = true;
+    setUpdateError(null);
+    setUpdateStatus("idle");
+    setUpdateProgress({ stage: "downloading", downloaded: 0, total: null });
+    try {
+      const unlisten = await listen<UpdateProgress>("update://progress", (event) => {
+        setUpdateProgress(event.payload);
+      });
+      updateUnlistenRef.current = unlisten;
+      await api.updateInstall();
+      // The backend restarts the app (or the Windows installer takes over), so this
+      // resolves only if the install finished without a restart being needed.
+      updateUnlistenRef.current?.();
+      updateUnlistenRef.current = null;
+      updateInstallingRef.current = false;
+      setUpdateProgress(null);
+    } catch (err) {
+      updateUnlistenRef.current?.();
+      updateUnlistenRef.current = null;
+      updateInstallingRef.current = false;
+      setUpdateProgress(null);
+      setUpdateStatus("error");
+      setUpdateError(describeError(err, t));
+    }
+  }, [t]);
 
   const patchStyle = useCallback(
     (patch: Partial<SubtitleStyle>) => {
@@ -845,6 +903,117 @@ export function SettingsPage() {
                   {t("settings.storage.clearHistory")}
                 </button>
               </div>
+            </div>
+          </section>
+
+          {/* ============================================================ Updates */}
+          <section id="settings-updates" data-section className="card settings-section">
+            <div className="settings-section-head">
+              <span className="settings-section-icon">
+                <RefreshCw size={17} />
+              </span>
+              <div>
+                <h2 className="settings-section-title">{t("settings.section.updates")}</h2>
+                <p className="settings-section-desc">{t("settings.section.updatesDesc")}</p>
+              </div>
+            </div>
+            <div className="settings-section-body">
+              <div className="row wrap" style={{ justifyContent: "space-between", gap: 12 }}>
+                <div style={{ flex: 1, minWidth: 220 }}>
+                  <div className="switch-row-title">{t("settings.updates.current", { version: info.version })}</div>
+                  <div className="switch-row-hint">{t("settings.updates.autoNote")}</div>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-secondary btn-sm"
+                  disabled={updateBusy}
+                  onClick={() => void checkUpdates()}
+                >
+                  {updateStatus === "checking" ? <Spinner size={13} /> : <RefreshCw size={13} />}
+                  {updateStatus === "checking" ? t("settings.updates.checking") : t("settings.updates.check")}
+                </button>
+              </div>
+
+              {updateStatus === "uptodate" ? (
+                <div className="callout callout-success" style={{ marginTop: 14 }}>
+                  <CheckCircle2 size={15} />
+                  <div>{t("settings.updates.upToDate")}</div>
+                </div>
+              ) : null}
+
+              {updateError ? (
+                <div className="callout callout-danger" style={{ marginTop: 14 }}>
+                  <Info size={15} />
+                  <div>
+                    <div className="callout-title">{updateError.title}</div>
+                    <div>{updateError.message}</div>
+                  </div>
+                </div>
+              ) : null}
+
+              {updateAvailable ? (
+                <div className="update-card">
+                  <div className="update-card-head">
+                    <div>
+                      <div className="update-card-title">
+                        {t("settings.updates.availableTitle", { version: updateAvailable.version })}
+                      </div>
+                      <div className="switch-row-hint">
+                        {t("settings.updates.availableBody", {
+                          current: updateAvailable.currentVersion || info.version,
+                        })}
+                      </div>
+                    </div>
+                    {updateAvailable.date ? (
+                      <span className="update-date">{formatDate(updateAvailable.date, locale)}</span>
+                    ) : null}
+                  </div>
+
+                  {updateAvailable.notes ? (
+                    <div className="update-notes">
+                      <div className="info-cell-label">{t("settings.updates.notes")}</div>
+                      <div className="update-notes-body">{updateAvailable.notes}</div>
+                    </div>
+                  ) : null}
+
+                  {updateStage === "downloading" ? (
+                    <div className="update-progress">
+                      <div className="progress-track">
+                        <div
+                          className={`progress-fill${updateProgress?.total ? "" : " is-indeterminate"}`}
+                          style={updateProgress?.total ? { width: `${Math.min(100, (updateProgress.downloaded / updateProgress.total) * 100)}%` } : undefined}
+                        />
+                      </div>
+                      <div className="progress-caption">
+                        {t("settings.updates.downloading", {
+                          percent: updateProgress?.total
+                            ? formatPercent(updateProgress.downloaded / updateProgress.total, locale)
+                            : formatBytes(updateProgress?.downloaded ?? 0, locale),
+                        })}
+                      </div>
+                    </div>
+                  ) : null}
+
+                  {updateStage === "installing" || updateStage === "restarting" ? (
+                    <div className="callout callout-accent" style={{ marginTop: 12 }}>
+                      <Spinner size={14} />
+                      <div>{updateStage === "restarting" ? t("settings.updates.restarting") : t("settings.updates.installing")}</div>
+                    </div>
+                  ) : null}
+
+                  <div className="update-actions">
+                    <button
+                      type="button"
+                      className="btn btn-primary btn-sm"
+                      disabled={updateInstalling}
+                      onClick={() => void installUpdate()}
+                    >
+                      <Download size={13} />
+                      {updateInstalling ? t("settings.updates.installingShort") : t("settings.updates.install")}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
             </div>
           </section>
 

@@ -328,6 +328,24 @@ export interface AppInfo {
   gpuBackend: string | null;
 }
 
+export interface UpdateInfo {
+  version: string;
+  currentVersion: string;
+  date: string | null;
+  notes: string | null;
+}
+
+export interface UpdateCheck {
+  update: UpdateInfo | null;
+  canInstall: boolean;
+}
+
+export interface UpdateProgress {
+  stage: "downloading" | "installing" | "restarting";
+  downloaded: number;
+  total: number | null;
+}
+
 export interface OverlayState {
   visible: boolean;
   clickThrough: boolean;

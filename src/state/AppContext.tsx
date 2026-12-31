@@ -32,6 +32,7 @@ import type {
   TestFlags,
   Transcript,
   UiLanguage,
+  UpdateInfo,
 } from "../lib/types";
 
 export interface Toast {
@@ -44,7 +45,7 @@ const EMPTY_DEVICES: DeviceLists = { microphones: [], system: [] };
 const ROUTES: Route[] = ["live", "import", "editor", "history", "models", "settings"];
 
 const FALLBACK_INFO: AppInfo = {
-  version: "0.1.0",
+  version: "0.2.0",
   os: "linux",
   arch: "x86_64",
   dataDir: "",
@@ -99,6 +100,8 @@ export interface AppContextValue {
   translationLanguages: string[];
   locale: UiLanguage;
   modelLabel: (packId: string) => string;
+  updateAvailable: UpdateInfo | null;
+  setUpdateAvailable: (update: UpdateInfo | null) => void;
 }
 
 const AppContext = createContext<AppContextValue | null>(null);
@@ -171,6 +174,7 @@ export function AppProvider({ children, overlayMode = false }: { children: React
   const [testFlags, setTestFlags] = useState<TestFlags>({ liveTestAudio: false, autostartLive: false });
   const [translationLanguages, setTranslationLanguages] = useState<string[]>([]);
   const [bootSettings, setBootSettings] = useState<AppSettings | null>(null);
+  const [updateAvailable, setUpdateAvailable] = useState<UpdateInfo | null>(null);
 
   const settingsRef = useRef<AppSettings | null>(null);
   const languagesRef = useRef<LanguageEntry[]>([]);
@@ -611,6 +615,29 @@ export function AppProvider({ children, overlayMode = false }: { children: React
     }
   }, [ready, overlayMode, testFlags.autostartLive, bootSettings, startLive, t, toast]);
 
+  /* ------------------------------------------------------------ update check */
+  useEffect(() => {
+    if (!ready || overlayMode) return;
+    let cancelled = false;
+    // Silent background check shortly after startup; offline users simply see nothing.
+    const timer = window.setTimeout(() => {
+      api
+        .updateCheck()
+        .then((res) => {
+          if (cancelled || !res.update) return;
+          setUpdateAvailable(res.update);
+          toast("info", t("update.toastAvailable", { version: res.update.version }));
+        })
+        .catch(() => {
+          /* update feed unreachable: the Settings page offers a manual retry */
+        });
+    }, 3000);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [ready, overlayMode, toast, t]);
+
   /* ----------------------------------------------------------------- navigation */
   const navigate = useCallback((next: Route) => {
     setRoute(next);
@@ -688,6 +715,8 @@ export function AppProvider({ children, overlayMode = false }: { children: React
       translationLanguages,
       locale: settings.uiLanguage,
       modelLabel,
+      updateAvailable,
+      setUpdateAvailable,
     };
   }, [
     ready,
@@ -729,6 +758,8 @@ export function AppProvider({ children, overlayMode = false }: { children: React
     t,
     translationLanguages,
     modelLabel,
+    updateAvailable,
+    setUpdateAvailable,
   ]);
 
   if (!value) {

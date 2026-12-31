@@ -22,6 +22,11 @@ const KNOWN_CODES = new Set([
   "invalid_input",
   "not_found",
   "export_failed",
+  "update_unreachable",
+  "update_signature",
+  "update_failed",
+  "update_none",
+  "update_busy",
   "internal",
 ]);
 
