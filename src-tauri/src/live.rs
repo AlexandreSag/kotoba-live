@@ -532,6 +532,7 @@ fn run_worker(
         let min_samples = (settings.live.auto_detect_seconds.clamp(2, 15) as usize) * 16_000;
         let hard_limit = 20 * 16_000;
         let mut guess: Option<kotoba_core::asr::LanguageGuess> = None;
+        let mut unsupported: Option<kotoba_core::asr::LanguageGuess> = None;
         let mut capture_error: Option<String> = None;
         let mut last_detect = Instant::now();
         while !stop.load(Ordering::Relaxed) {
@@ -548,19 +549,29 @@ fn run_worker(
             if have >= min_samples && last_detect.elapsed() >= Duration::from_millis(300) {
                 last_detect = Instant::now();
                 let window = &pending[..have.min(30 * 16_000)];
-                if let Some(g) = lid.detect(window, &candidates) {
-                    if g.confidence >= 0.10 || have >= min_samples + 4 * 16_000 {
-                        guess = Some(g);
+                match lid.detect_installed(window, &candidates) {
+                    Err(heard) => {
+                        // Clearly spoken in a language no installed pack can recognise.
+                        unsupported = Some(heard);
                         break;
                     }
-                } else if have >= min_samples + 8 * 16_000 {
-                    // Still no speech: try the ranked distribution as a last resort.
-                    if let Some(top) = lid.ranked(window, &candidates).into_iter().next() {
-                        if top.confidence > 0.0 {
-                            guess = Some(top);
+                    Ok(Some(g)) => {
+                        if g.confidence >= 0.10 || have >= min_samples + 4 * 16_000 {
+                            guess = Some(g);
+                            break;
                         }
                     }
-                    break;
+                    Ok(None) => {
+                        if have >= min_samples + 8 * 16_000 {
+                            // Still no speech: try the ranked distribution as a last resort.
+                            if let Some(top) = lid.ranked(window, &candidates).into_iter().next() {
+                                if top.confidence > 0.0 {
+                                    guess = Some(top);
+                                }
+                            }
+                            break;
+                        }
+                    }
                 }
                 let secs = have as f32 / 16_000.0;
                 let _ = app.emit(
@@ -569,10 +580,12 @@ fn run_worker(
                 );
             }
             if have >= hard_limit {
-                if guess.is_none() {
+                if guess.is_none() && unsupported.is_none() {
                     let window = &pending[..pending.len().min(30 * 16_000)];
-                    if let Some(g) = lid.detect(window, &candidates) {
-                        guess = Some(g);
+                    match lid.detect_installed(window, &candidates) {
+                        Ok(Some(g)) => guess = Some(g),
+                        Err(heard) => unsupported = Some(heard),
+                        Ok(None) => {}
                     }
                 }
                 break;
@@ -593,6 +606,14 @@ fn run_worker(
             let _ = std::fs::remove_file(&wav_path);
             // Feed captured audio to the WAV? Nothing committed yet: discard.
             finish_idle(&app, &state);
+            return;
+        }
+        if let Some(heard) = unsupported {
+            capture.stop();
+            drop(wav);
+            let _ = std::fs::remove_file(&wav_path);
+            // `<code>:<language>` is localized by the Live page (see localizeLiveError).
+            fail_worker(&app, &state, format!("no_asr_model:{}", heard.language));
             return;
         }
         let Some(g) = guess else {

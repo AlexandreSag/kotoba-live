@@ -20,7 +20,7 @@ import { LevelMeter } from "../components/LevelMeter";
 import { Segmented, Select, SwitchRow } from "../components/ui";
 import { describeError, requiredAsrPacks, requiredTranslationPacks, type DescribedError } from "../lib/errors";
 import { baseLanguage, formatClock, formatShortcut, languageName } from "../lib/format";
-import type { LiveLevel, LiveStartRequest, Segment, Transcript } from "../lib/types";
+import type { LanguageEntry, LiveLevel, LiveStartRequest, Segment, Transcript, UiLanguage } from "../lib/types";
 
 interface Tick {
   elapsedMs: number;
@@ -379,7 +379,7 @@ export function LivePage() {
               <AlertTriangle size={15} />
               <div>
                 <div className="callout-title">{t("live.error.title")}</div>
-                <div>{localizeLiveError(live.error, t)}</div>
+                <div>{localizeLiveError(live.error, t, locale, languages)}</div>
               </div>
             </div>
           ) : null}
@@ -536,7 +536,7 @@ export function LivePage() {
                     <AlertTriangle size={24} />
                   </div>
                   <div className="error-title">{t("live.error.title")}</div>
-                  <div className="error-message">{localizeLiveError(live.error, t)}</div>
+                  <div className="error-message">{localizeLiveError(live.error, t, locale, languages)}</div>
                   <div className="error-actions">
                     <button type="button" className="btn btn-primary" onClick={() => void handleStart()} disabled={!canStart}>
                       {t("live.error.dismiss")}
@@ -679,9 +679,20 @@ export function LivePage() {
   );
 }
 
-function localizeLiveError(raw: string, t: (key: string, vars?: Record<string, string | number>) => string): string {
+function localizeLiveError(
+  raw: string,
+  t: (key: string, vars?: Record<string, string | number>) => string,
+  locale: UiLanguage,
+  languages: LanguageEntry[],
+): string {
   const msg = raw || "";
   if (msg.startsWith("no_speech")) return t("errors.no_speech.message");
+  // `no_asr_model:<code>` — the speech was identified, but its model is not installed.
+  const missing = /^no_asr_model:([^\s:]+)/.exec(msg);
+  if (missing) {
+    const name = languageName(baseLanguage(missing[1]), locale, languages);
+    return t("errors.no_asr_model.messageLanguage", { language: name });
+  }
   if (msg.includes("model") && msg.includes("not installed")) return t("errors.model_not_installed.message");
   if (msg.includes("translation") && msg.includes("no ")) return t("errors.no_translation_route.message");
   return msg;

@@ -155,6 +155,79 @@ impl LidEngine {
         })
     }
 
+    /// Like [`Self::detect`], but first checks the unrestricted tinylid distribution: when
+    /// the speech is clearly in a language that none of the installed candidates can
+    /// represent (not even through a close sister language such as Ukrainian → Russian),
+    /// returns it as `Err` instead of silently forcing an unrelated candidate with a
+    /// near-zero confidence (Japanese speech with only French/English packs used to be
+    /// reported as "English at 0.5 %"). `Ok(None)` means no speech was detected.
+    pub fn detect_installed(
+        &self,
+        pcm: &[f32],
+        candidates: &[String],
+    ) -> std::result::Result<Option<LanguageGuess>, LanguageGuess> {
+        if candidates.is_empty() || pcm.is_empty() {
+            return Ok(None);
+        }
+        let Some(speech) = self.model.speech(pcm).filter(|s| !s.is_empty()) else {
+            return Ok(None);
+        };
+        let probs = self
+            .model
+            .predict_parallel(&speech, tinyasr::lid::Mode::Fast);
+        let langs = self.model.languages();
+        let refs: Vec<&str> = candidates.iter().map(|s| s.as_str()).collect();
+
+        // Full-distribution check: can the heard language map onto an installed candidate?
+        if let Some((idx, &top_p)) = probs
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| {
+                !matches!(
+                    langs.get(*i).map(String::as_str),
+                    Some("other" | "nospeech")
+                )
+            })
+            .max_by(|a, b| a.1.total_cmp(b.1))
+        {
+            if top_p >= UNSUPPORTED_LANGUAGE_CONFIDENCE {
+                let mut onehot = vec![0.0f32; probs.len()];
+                onehot[idx] = 1.0;
+                let restricted = self.model.restrict(&onehot, &refs);
+                let mapped: f32 = restricted
+                    .iter()
+                    .enumerate()
+                    .filter(|(i, _)| langs.get(*i).map(String::as_str) != Some("other"))
+                    .map(|(_, &p)| p)
+                    .sum();
+                if mapped < 0.5 {
+                    return Err(LanguageGuess {
+                        language: langs[idx].clone(),
+                        confidence: top_p,
+                    });
+                }
+            }
+        }
+
+        // Same selection rule as tinylid's `Model::detect`, reusing the probabilities above.
+        let restricted = self.model.restrict(&probs, &refs);
+        let listed = |l: &str| refs.iter().copied().find(|c| allows_language(c, l));
+        let Some(best) = (0..restricted.len().min(langs.len()))
+            .filter(|&i| listed(&langs[i]).is_some())
+            .max_by(|&a, &b| restricted[a].total_cmp(&restricted[b]))
+        else {
+            return Ok(None);
+        };
+        let lang = langs[best].as_str();
+        let code = listed(lang)
+            .filter(|c| c.len() >= lang.len())
+            .unwrap_or(lang);
+        Ok(Some(LanguageGuess {
+            language: code.to_string(),
+            confidence: restricted[best],
+        }))
+    }
+
     /// Full restricted probability distribution over the candidate languages, sorted descending.
     pub fn ranked(&self, pcm: &[f32], candidates: &[String]) -> Vec<LanguageGuess> {
         if candidates.is_empty() || pcm.is_empty() {
@@ -179,6 +252,22 @@ impl LidEngine {
         out.sort_by(|a, b| b.confidence.total_cmp(&a.confidence));
         out
     }
+}
+
+/// Minimum unrestricted tinylid probability for the heard language to be reported as
+/// "no installed model" instead of falling back to the closest installed candidate.
+const UNSUPPORTED_LANGUAGE_CONFIDENCE: f32 = 0.5;
+
+fn base_lang_code(code: &str) -> &str {
+    code.split(['-', '_']).next().unwrap_or(code)
+}
+
+/// Candidate matching rule of tinylid's language restriction (`restrict` / `detect`).
+fn allows_language(allowed: &str, lang: &str) -> bool {
+    allowed.eq_ignore_ascii_case(lang)
+        || base_lang_code(allowed).eq_ignore_ascii_case(lang)
+        || (base_lang_code(allowed).len() == allowed.len()
+            && allowed.eq_ignore_ascii_case(base_lang_code(lang)))
 }
 
 /// How to choose the recognition language of a file.
@@ -266,19 +355,17 @@ pub fn transcribe_pcm(
             let lid = LidEngine::load(store, options.threads.min(4))?;
             // tinylid only looks at the first 30 s of audio and filters non-speech with VAD.
             let window = &pcm[..pcm.len().min(30 * 16_000)];
-            match lid.detect(window, &candidates) {
-                Some(guess) if guess.confidence >= 0.05 => {
-                    let resolved = store
-                        .resolve_asr_language(&guess.language)
-                        .map(|(_, code)| code)
-                        .unwrap_or(guess.language.clone());
-                    (resolved, Some(guess.language), Some(guess.confidence))
-                }
-                Some(guess) => {
-                    // Low confidence + no speech are indistinguishable here; check speech presence.
-                    let speech = lid.ranked(window, &candidates);
-                    if speech.iter().all(|g| g.confidence <= 0.0) {
-                        return Err(KotobaError::NoSpeech);
+            match lid.detect_installed(window, &candidates) {
+                // Clearly another language: report the missing speech model instead of
+                // transcribing with an unrelated one.
+                Err(heard) => return Err(KotobaError::NoAsrModel(heard.language)),
+                Ok(Some(guess)) => {
+                    if guess.confidence < 0.05 {
+                        // Low confidence + no speech are indistinguishable here; check speech presence.
+                        let speech = lid.ranked(window, &candidates);
+                        if speech.iter().all(|g| g.confidence <= 0.0) {
+                            return Err(KotobaError::NoSpeech);
+                        }
                     }
                     let resolved = store
                         .resolve_asr_language(&guess.language)
@@ -286,7 +373,7 @@ pub fn transcribe_pcm(
                         .unwrap_or(guess.language.clone());
                     (resolved, Some(guess.language), Some(guess.confidence))
                 }
-                None => return Err(KotobaError::NoSpeech),
+                Ok(None) => return Err(KotobaError::NoSpeech),
             }
         }
     };
