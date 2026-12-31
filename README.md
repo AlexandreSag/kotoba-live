@@ -38,6 +38,10 @@
 
 ## Screenshots
 
+| Guided setup (first run) | Live (dark) |
+| --- | --- |
+| ![Guided setup](docs/screenshots/setup.png) | ![Live dark](docs/screenshots/live-dark.png) |
+
 | Import & file pipeline | Transcript editor |
 | --- | --- |
 | ![Import](docs/screenshots/import.png) | ![Editor](docs/screenshots/editor.png) |
@@ -46,9 +50,9 @@
 | --- | --- |
 | ![Models](docs/screenshots/models.png) | ![Settings](docs/screenshots/settings.png) |
 
-| History | Live (dark) |
+| History |  |
 | --- | --- |
-| ![History](docs/screenshots/history.png) | ![Live dark](docs/screenshots/live-dark.png) |
+| ![History](docs/screenshots/history.png) |  |
 
 > Screenshots are captured from the real Linux build running under Xvfb with real models.
 
@@ -90,9 +94,14 @@
 
 ### Models, history, settings
 
-- **Model manager**: storage usage ring, search and filters, per-pack size and language
-  chips, download progress with speed/ETA, SHA-256 verification and extraction states,
-  cancellation, removal with confirmation.
+- **Model manager & guided setup**: on first launch with no models installed, the app opens
+  the Models page with a welcome panel: pick your languages (Français, English, 日本語,
+  Español, Deutsch, 中文, Русский) and **Install everything** downloads every required engine,
+  speech and translation pack (direct pairs, or both legs of the English pivot) in one
+  batch with a live per-pack plan, overall progress and cancel. A **Quick setup** banner
+  reopens the same panel whenever models are already installed. Individual packs remain
+  available below with storage ring, search and filters, size and language chips, speed/ETA
+  progress, SHA-256 verification, extraction states, cancellation and confirmed removal.
 - **History**: local SQLite store with stats, search, source/target info, reopen in editor,
   delete.
 - **Settings**: theme (light / dark / system), interface language, subtitle appearance
@@ -142,18 +151,21 @@ tag); they were not compiled or run in this Linux-only environment.
 
 ### 2. Install models (first run)
 
-Kotoba Live ships no models inside the installer. Open **Models** and install:
+Kotoba Live ships no models inside the installer. On first launch, the app opens the
+**Models** page with a welcome panel: select your languages (for example Français, English
+and 日本語) and press **Install everything**. The plan lists every pack that will be
+downloaded — the three engine packs (`engine-vad`, `engine-lid`, `engine-para`, ≈6.5 MB),
+one speech pack per language (`asr-fr-de`, `asr-en-es-it-pt`, `asr-ja`, 32–39 MB each) and
+the direct or English-pivot translation packs (`tr-fr-en`, `tr-en-fr`, `tr-ja-en`,
+`tr-en-ja`, 235–640 MB) — with total size and live progress. A full FR/EN/JA setup is
+≈1.46 GB; FR↔EN alone is ≈540 MB. You can also dismiss the panel and install packs one by
+one from the catalogue below.
 
-1. the engine packs — `engine-vad` (required), `engine-lid` (for automatic language
-   detection), `engine-para` (punctuation), ≈6.5 MB total;
-2. the speech pack(s) for your languages (e.g. `asr-fr-de`, `asr-en-es-it-pt`, `asr-ja`),
-   30–40 MB each;
-3. one translation pack per direction you need (e.g. `tr-fr-en`, `tr-en-fr`, `tr-ja-en`,
-   `tr-en-ja`), 112–640 MB each.
-
-A typical bilingual setup is 300–600 MB. Downloads are checksum-verified, resumable by
-retrying, and can be removed at any time from the same page. After that you can disconnect
-from the network: transcription, translation, export and burn-in stay fully local.
+Downloads are verified per file with SHA-256, resume by skipping already-valid files, and
+can be removed at any time. If Hugging Face is unreachable, the downloader automatically
+retries on `hf-mirror.com` (still SHA-256-checked); proxy environment variables and the
+Windows system proxy are honoured. After installation you can disconnect from the network:
+transcription, translation, export and burn-in stay fully local.
 
 ### 3. Go live or import a file
 
@@ -255,8 +267,8 @@ build is kept at `artifacts/kotoba-live_0.1.0_amd64.deb` (ignored by git).
 | Suite | Command | Result (this build) |
 | --- | --- | --- |
 | Frontend typecheck | `npm run typecheck` | clean |
-| Frontend unit tests (Vitest) | `npm test` | 47 passed in 4 files |
-| Rust core + CLI tests | `cargo test -p kotoba-core -p kotoba-cli` | 52 passed |
+| Frontend unit tests (Vitest) | `npm test` | 56 passed in 5 files |
+| Rust core + CLI tests | `cargo test -p kotoba-core -p kotoba-cli` | 54 passed |
 | Lint / format | `cargo fmt --all -- --check` · `cargo clippy -p kotoba-core -p kotoba-cli --all-targets -- -D warnings` | clean |
 | Desktop check | `cargo check -p kotoba-live` (CI installs Tauri deps first) | clean |
 

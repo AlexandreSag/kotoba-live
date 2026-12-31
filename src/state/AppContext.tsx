@@ -75,7 +75,7 @@ export interface AppContextValue {
   navigate: (route: Route) => void;
   updateSettings: (updater: (prev: AppSettings) => AppSettings) => void;
   saveSettingsNow: (updater: (prev: AppSettings) => AppSettings) => Promise<void>;
-  installModel: (packId: string) => Promise<void>;
+  installModel: (packId: string) => Promise<boolean>;
   cancelModel: (packId: string) => void;
   removeModel: (packId: string) => Promise<void>;
   refreshModels: () => Promise<void>;
@@ -176,6 +176,7 @@ export function AppProvider({ children, overlayMode = false }: { children: React
   const languagesRef = useRef<LanguageEntry[]>([]);
   languagesRef.current = languages;
   const modelsRef = useRef<ModelStatus[]>([]);
+  const pendingInstallsRef = useRef<Map<string, (ok: boolean) => void>>(new Map());
   const saveTimerRef = useRef<number | null>(null);
   const pendingSaveRef = useRef<AppSettings | null>(null);
   const savingRef = useRef(false);
@@ -262,6 +263,9 @@ export function AppProvider({ children, overlayMode = false }: { children: React
         setBootSettings(boot.settings);
         if (!overlayMode && boot.startRoute && (ROUTES as string[]).includes(boot.startRoute)) {
           setRoute(boot.startRoute as Route);
+        } else if (!overlayMode && boot.models.every((m) => !m.installed)) {
+          // First launch: open the Models page with the guided quick setup.
+          setRoute("models");
         }
         setReady(true);
       })
@@ -425,7 +429,10 @@ export function AppProvider({ children, overlayMode = false }: { children: React
 
   /* ------------------------------------------------------------- model actions */
   const installModel = useCallback(
-    async (packId: string) => {
+    (packId: string): Promise<boolean> => {
+      if (modelsRef.current.find((m) => m.pack.id === packId)?.installed) {
+        return Promise.resolve(true);
+      }
       setModels((prev) =>
         prev.map((m) =>
           m.pack.id === packId
@@ -448,13 +455,19 @@ export function AppProvider({ children, overlayMode = false }: { children: React
             : m,
         ),
       );
-      try {
-        await api.modelInstall(packId);
-      } catch (err) {
-        const desc = describeError(err, t);
-        toast("error", `${desc.title} — ${desc.message}`);
-        setModels((prev) => prev.map((m) => (m.pack.id === packId ? { ...m, progress: null } : m)));
-      }
+      return new Promise<boolean>((resolve) => {
+        pendingInstallsRef.current.set(packId, resolve);
+        api.modelInstall(packId).catch((err) => {
+          const pending = pendingInstallsRef.current.get(packId);
+          if (pending) {
+            pendingInstallsRef.current.delete(packId);
+            pending(false);
+          }
+          const desc = describeError(err, t);
+          toast("error", `${desc.title} — ${desc.message}`);
+          setModels((prev) => prev.map((m) => (m.pack.id === packId ? { ...m, progress: null } : m)));
+        });
+      });
     },
     [setModels, t, toast],
   );
@@ -535,6 +548,11 @@ export function AppProvider({ children, overlayMode = false }: { children: React
           }),
         );
         if (p.state === "installed" || p.state === "failed" || p.state === "cancelled") {
+          const pending = pendingInstallsRef.current.get(p.packId);
+          if (pending) {
+            pendingInstallsRef.current.delete(p.packId);
+            pending(p.state === "installed");
+          }
           const model = modelsRef.current.find((m) => m.pack.id === p.packId);
           const lang = settingsRef.current?.uiLanguage || "fr";
           const name = model ? modelDisplayName(model.pack, lang, languagesRef.current) : p.packId;

@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   AudioLines,
   AudioWaveform,
@@ -17,7 +17,8 @@ import {
   X,
 } from "lucide-react";
 import { useApp, modelDisplayName } from "../state/AppContext";
-import { ConfirmDialog, ProgressBar, Segmented, Spinner } from "../components/ui";
+import { ConfirmDialog, Modal, ProgressBar, Segmented, Spinner } from "../components/ui";
+import { QuickSetupContent } from "../components/QuickSetup";
 import { api } from "../lib/api";
 import { baseLanguage, formatBytes, formatPercent, languageName } from "../lib/format";
 import type { ModelCategory, ModelStatus } from "../lib/types";
@@ -47,6 +48,17 @@ export function ModelsPage() {
   const [filter, setFilter] = useState<Filter>("all");
   const [removeTarget, setRemoveTarget] = useState<ModelStatus | null>(null);
   const [removing, setRemoving] = useState(false);
+  const [setupOpen, setSetupOpen] = useState(false);
+  const [setupRunning, setSetupRunning] = useState(false);
+  const [welcomeVisible, setWelcomeVisible] = useState(false);
+  const welcomeInit = useRef(false);
+
+  // Show the onboarding panel once, on the first load where nothing is installed yet.
+  useEffect(() => {
+    if (welcomeInit.current || models.length === 0) return;
+    welcomeInit.current = true;
+    setWelcomeVisible(models.every((m) => !m.installed));
+  }, [models]);
 
   const installedCount = models.filter((m) => m.installed).length;
   const installedBytes = models.reduce((acc, m) => acc + (m.installed ? m.installedBytes || m.pack.files.reduce((a, f) => a + f.sizeBytes, 0) : 0), 0);
@@ -109,6 +121,44 @@ export function ModelsPage() {
           <p className="page-subtitle">{t("models.subtitle")}</p>
         </div>
       </div>
+
+      {welcomeVisible ? (
+        <section className="setup-card" aria-labelledby="setup-welcome-title">
+          <div className="setup-hero">
+            <div className="setup-hero-icon" aria-hidden="true">
+              <Languages size={20} />
+            </div>
+            <div>
+              <span className="eyebrow">{t("setup.eyebrow")}</span>
+              <h2 className="setup-title" id="setup-welcome-title">
+                {t("setup.welcome.title")}
+              </h2>
+              <p className="setup-subtitle">{t("setup.welcome.subtitle")}</p>
+            </div>
+          </div>
+          <QuickSetupContent
+            onDismiss={() => setWelcomeVisible(false)}
+            onFinish={() => {
+              setWelcomeVisible(false);
+              navigate("live");
+            }}
+          />
+          <div className="setup-footnote">{t("setup.orIndividual")}</div>
+        </section>
+      ) : installedCount > 0 ? (
+        <section className="setup-banner">
+          <div className="setup-banner-icon" aria-hidden="true">
+            <Languages size={17} />
+          </div>
+          <div className="setup-banner-text">
+            <div className="setup-banner-title">{t("setup.title")}</div>
+            <div className="setup-banner-body">{t("setup.banner.body")}</div>
+          </div>
+          <button type="button" className="btn btn-secondary btn-sm" onClick={() => setSetupOpen(true)}>
+            {t("setup.banner.action")}
+          </button>
+        </section>
+      ) : null}
 
       <div className="models-topbar">
         <div className="input-icon">
@@ -236,6 +286,25 @@ export function ModelsPage() {
         <Info size={15} />
         <div>{t("models.pivotHint")}</div>
       </div>
+
+      <Modal
+        open={setupOpen}
+        onClose={() => setSetupOpen(false)}
+        title={t("setup.title")}
+        subtitle={t("setup.subtitle")}
+        wide
+        dismissable={!setupRunning}
+      >
+        {setupOpen ? (
+          <QuickSetupContent
+            onRunningChange={setSetupRunning}
+            onFinish={() => {
+              setSetupOpen(false);
+              navigate("live");
+            }}
+          />
+        ) : null}
+      </Modal>
 
       <ConfirmDialog
         open={removeTarget !== null}
