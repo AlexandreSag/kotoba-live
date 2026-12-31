@@ -4,7 +4,7 @@ members = ["crates/kotoba-core", "crates/kotoba-cli", "src-tauri"]
 exclude = ["vendor/tinyasr"]
 
 [workspace.package]
-version = "0.2.3"
+version = "0.3.0"
 edition = "2021"
 license = "MIT"
 

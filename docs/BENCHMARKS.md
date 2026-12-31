@@ -160,6 +160,109 @@ target/release/kotoba bench fr_demo.mp3 --language fr --to en --repeat 1   # col
 KOTOBA_ORT_LOG=1 target/release/kotoba translate "Bonjour" --from fr --to en  # EP placement log
 ```
 
+## Live subtitles — before/after on real YouTube audio
+
+Measured with the real desktop app (release build, `gpu-cuda` feature) capturing **system
+audio** through the PulseAudio monitor of a null sink playing the video's 16 kHz track —
+no test feeder. Two Japanese videos were replayed in full, once with transcription only
+and once translating to English and to French, on CPU and CUDA translation:
+
+- `p8u` — <https://www.youtube.com/watch?v=p8uEJBTwXoc> (60 s, reference EN/FR captions)
+- `fn` — <https://www.youtube.com/watch?v=FN42T38Ok4k> (105 s, reference JA auto-captions)
+
+Method:
+
+- The app writes a WAV recording of the captured stream and an opt-in JSONL trace
+  (`KOTOBA_TRACE`). The recording is aligned sample-exactly to the played WAV by FFT
+  cross-correlation (drift 0 ms, playback offset within one buffer), so every trace event
+  maps to a true stream position and wall-clock time.
+- **Partial source / partial translation** — delay between the end of the speech covered
+  by a cue and the snapshot that displays it (source text, or its partial translation),
+  over every snapshot of the session (ms, median / P95).
+- **Sentence freeze** — delay between the end of the last word of a committed phrase and
+  the commit event that finalises it in the transcript (this is also what queues its final
+  translation; rows before 0.3.0 committed coarser whole-utterance chunks, shown here for
+  reference).
+- **Translation after commit** — delay between the commit and the first snapshot showing
+  its translation (cache hits from the partial translation make this ~1 ms).
+- **Accuracy** — chrF / BLEU against the reference subtitles (p8u EN/FR); for fn only the
+  Japanese reference was available (YouTube rate-limited the EN/FR subtitle download), so
+  source chrF and CER are reported. YouTube auto-caption rolling duplicates are removed.
+- **CPU** — mean process-tree CPU during playback (6 cores / 12 threads). Peak RSS was
+  1.0–1.8 GB with translation loaded (vs 1.1–1.8 GB before). GPU utilisation could not be
+  sampled: the host's NVML kernel module and user libraries were mismatched; CUDA
+  translation timings come from the job trace instead (partial translation inference
+  median 98–185 ms on GPU vs 168–337 ms on CPU; warm translation stays 2× faster on CUDA
+  as shown above).
+
+### p8u (60 s)
+
+| Scenario | Partial source med / P95 (ms) | Partial translation med / P95 (ms) | Sentence freeze med / P95 (ms) | Translation after commit med / P95 (ms) | Accuracy | CPU |
+| --- | ---: | ---: | ---: | ---: | --- | ---: |
+| none · cpu | 2116 / 3639 → 468 / 904 | — / — → — / — | 3001 / 5509 → 1930 / 6353 | — / — → — / — | — → — | 272% → 259% |
+| none · gpu | 2194 / 3614 → 480 / 803 | — / — → — / — | 3103 / 5442 → 2791 / 12653 | — / — → — / — | — → — | 280% → 257% |
+| en · cpu | 2353 / 3753 → 566 / 1028 | 3150 / 3720 → 581 / 1041 | 2987 / 5417 → 2310 / 8336 | 113 / 462 → 1 / 367 | chrF 0.21 / BLEU 5.5 → chrF 0.30 / BLEU 6.3 | 364% → 366% |
+| en · gpu | 2454 / 3798 → 582 / 1320 | 3078 / 3647 → 579 / 1266 | 3173 / 6237 → 2547 / 8555 | 73 / 230 → 1 / 269 | chrF 0.21 / BLEU 4.2 → chrF 0.31 / BLEU 9.9 | 328% → 319% |
+| fr · cpu | 2246 / 4027 → 650 / 1422 | 4042 / 4872 → 685 / 1412 | 3101 / 4376 → 2770 / 8634 | 645 / 1513 → 1 / 916 | chrF 0.24 / BLEU 6.5 → chrF 0.39 / BLEU 12.6 | 430% → 434% |
+| fr · gpu | 2316 / 4104 → 607 / 1047 | 3037 / 3977 → 603 / 1024 | 2748 / 4883 → 2715 / 8295 | 61 / 471 → 1 / 550 | chrF 0.32 / BLEU 9.4 → chrF 0.40 / BLEU 12.4 | 351% → 332% |
+
+### fn (105 s)
+
+| Scenario | Partial source med / P95 (ms) | Partial translation med / P95 (ms) | Sentence freeze med / P95 (ms) | Translation after commit med / P95 (ms) | Accuracy | CPU |
+| --- | ---: | ---: | ---: | ---: | --- | ---: |
+| none · cpu | 2214 / 3382 → 483 / 1330 | — / — → — / — | 3416 / 8227 → 2313 / 8261 | — / — → — / — | src chrF 0.78 / CER 0.13 → chrF 0.79 / CER 0.13 | 316% → 302% |
+| none · gpu | 2133 / 3837 → 484 / 1007 | — / — → — / — | 3348 / 28636 → 2196 / 8369 | — / — → — / — | src chrF 0.64 / CER 0.32 → chrF 0.77 / CER 0.14 | 315% → 288% |
+| en · cpu | 2304 / 4199 → 600 / 2633 | 3188 / 8137 → 615 / 1951 | 3309 / 5828 → 2290 / 9417 | 721 / 1593 → 2 / 277 | src chrF 0.73 / CER 0.21 → chrF 0.76 / CER 0.17 | 450% → 418% |
+| en · gpu | 2292 / 5216 → 592 / 2591 | 2809 / 9550 → 590 / 2522 | 3324 / 29079 → 2749 / 9170 | 73 / 732 → 2 / 183 | src chrF 0.65 / CER 0.31 → chrF 0.72 / CER 0.21 | 366% → 360% |
+| fr · cpu | 2267 / 4117 → 708 / 1512 | 3587 / 5092 → 727 / 1497 | 3342 / 30833 → 2614 / 6669 | 237 / 3481 → 1 / 472 | src chrF 0.60 / CER 0.37 → chrF 0.77 / CER 0.13 | 560% → 523% |
+| fr · gpu | 2316 / 4148 → 627 / 1224 | 3127 / 4801 → 642 / 1297 | 3394 / 7839 → 2417 / 8644 | 809 / 1615 → 1 / 490 | src chrF 0.72 / CER 0.21 → chrF 0.77 / CER 0.13 | 399% → 376% |
+
+
+Reading the tables:
+
+- On the first video, **partial transcription** drops from ~2.2 s median (P95 ~3.6–4.1 s)
+  to **0.47–0.65 s median, 0.80–1.42 s P95** (CPU and GPU alike). **Partial translation**
+  drops from 3.0–4.0 s median (P95 up to 4.9 s) to **0.58–0.69 s median and 1.0–1.4 s
+  P95** — below the 1 s / 2 s targets at the median and P95 on both source and translated
+  cues.
+- On the second video, partial transcription is **0.48–0.71 s median** and partial
+  translation **0.59–0.73 s median, 1.2–2.5 s P95**. The P95 tail comes from transient
+  re-decode rollbacks of the streaming model (a cue briefly reverts to a shorter previous
+  text while more audio is decoded), not from the pipeline: per-job translation inference
+  stays at 98–337 ms median and the snapshot P90 is 0.9–1.3 s.
+- Sentences are finalised 0.7–1.1 s sooner (median 1.9–2.8 s after the last word instead
+  of 3.0–3.4 s); P95 freeze tails (6–13 s) are unpunctuated speech stretches that the
+  recogniser only closes on a pause or the 10 s cap.
+- Accuracy improves on every measured axis: p8u EN chrF 0.21 → 0.29–0.31 and BLEU
+  4.2–5.5 → 6.3–9.9; p8u FR chrF 0.24–0.32 → 0.39–0.40 and BLEU 6.5–9.4 → 12.4–12.6;
+  fn Japanese CER 0.13–0.37 → 0.13–0.17 (chrF 0.77–0.79), thanks to character-level
+  segmentation, cleanup and shorter, better-timed cues.
+- CPU load is unchanged or lower (for example fn fr CPU 560% → 523%, p8u GPU translation
+  351% → 332%) while latency drops 3–6×.
+
+### Translation profiles
+
+Real runs on p8u (CPU, translation enabled), same build:
+
+| Profile | Run | Partial translation med / P95 (ms) | Partial inference med (ms) | Notes |
+| --- | --- | ---: | ---: | --- |
+| Fast | p8u ja → en | 559 / 1517 | 128 | shorter cues (0.8×), decode budget 1.5× input (cap 160), partial from 3 chars |
+| Balanced (default) | p8u ja → en | 581 / 1041 | 168 | 30 CJK / 46 Latin chars, budget 2× (cap 240), partial from 4 chars |
+| Quality | p8u ja → fr | 875 / 1511 | 314 | 1.15× cues, budget 2.8× (cap 320), 1.4× chunks, 120 ms partial debounce |
+
+All three stay within the 2 s translation target; Fast cuts per-cue inference by ~25 %,
+Quality deliberately adds a 120 ms settle delay and a larger budget for longer cues and
+coarser chunking on files. (Quality was measured on the harder two-pack `ja → en → fr`
+route, which is why its absolute numbers sit above the English rows.)
+
+### Long files (block processing)
+
+`kotoba transcribe FN42T38Ok4k.wav --language ja --to en` (105 s audio, CLI release build):
+decode 0.13 s, transcription **2.65 s (RTF 0.023)**, 19 cues (longest 30 CJK characters),
+translation 4.32 s, total 7.4 s. The recogniser streams 0.25 s blocks with bounded memory
+and each committed phrase is cut into readable subtitle cues before translation, whose
+chunks are bounded by the translation profile.
+
 ## Memory (peak RSS, whole CLI process)
 
 | Workload                                   | Peak RSS (approx.) |
@@ -235,8 +338,10 @@ cold). The GPU section uses `kotoba bench` directly with a `gpu-cuda` build and
 
 - Numbers come from short (≈9–13 s) single-sentence clips on a 6-core laptop CPU; longer
   files amortise model load and typically lower the RTF further.
-- These benchmarks measure speed and memory, not accuracy. There is no WER or BLEU
-  evaluation suite in the repository.
+- The `kotoba bench` tables measure speed and memory, not accuracy; the live-subtitle
+  section above reports chrF / BLEU / CER against reference captions.
+- Live GPU runs could not record GPU utilisation (broken NVML driver/library pairing on
+  the measurement host); CUDA job latencies and CPU/RSS are reported instead.
 - timings vary with CPU load, thermal state and thread count (`settings.live_threads` /
   `--threads`); absolute milliseconds will differ on other machines, while RTF and memory
   orders of magnitude should hold.

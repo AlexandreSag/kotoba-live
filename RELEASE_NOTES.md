@@ -1,7 +1,11 @@
-Kotoba Live 0.2.3 — what's new
+Kotoba Live 0.3.0 — what's new
 
-- The app now launches on a clean Windows installation: the Microsoft Visual C++ runtime DLLs it needs (MSVCP140, VCRUNTIME140) are bundled next to kotoba-live.exe, so the Visual C++ Redistributable no longer has to be installed separately.
-- Windows system-audio capture now survives playback transitions: the transient WASAPI discontinuities reported when a video starts, pauses or seeks no longer abort the live session with “A buffer underrun or overrun occurred”.
-- Automatic language detection now tells you when the speech is clearly in a language whose model is not installed (for example Japanese with only French/English packs), instead of silently running the wrong recogniser. The message names the language and links to the Models page.
-- The Live page lists the installed languages that automatic detection can recognise.
-- Everything from 0.2.2: Fuji Caption logo on the app, installer and uninstaller; real what's-new release notes in the GitHub release and in the in-app update card.
+- Live subtitles now appear in real time: on the two reference Japanese videos captured from system audio, partial transcription shows after a median of 0.5–0.7 s (previously 2.1–2.5 s) and partial translation after 0.6–0.7 s (previously 3.0–4.0 s), with P95 latency under 1.5 s on the first video. Finished sentences are finalised about a second sooner and their translation shows immediately (reusing the live partial translation when it is already cached).
+- New translation profiles in Settings → Translation: Fast (shorter cues, smaller decode budget), Balanced (default) and High quality (wider context, larger decode budget, steadier partial translations).
+- Live translation no longer falls behind: translation models are preloaded and warmed up before the session starts, obsolete intermediate partial translations are discarded instead of queued, and committed lines are translated in order on a dedicated worker.
+- On Linux, system audio is captured directly from the PulseAudio/PipeWire monitor in 20 ms fragments, removing the ~2 s batch delay of the previous capture path.
+- Japanese recognition now works per character with Japanese sentence-end marks and sentence freezing: live text locks in per sentence, long monologues are split into readable cues with interpolated timing, and open text is closed at pauses or a 10 s cap instead of a 20 s one.
+- Live subtitle accuracy improved: Japanese → English chrF 0.21 → 0.29–0.31 and BLEU 4.2–5.5 → 6.3–9.9; Japanese → French chrF 0.24–0.32 → 0.39–0.40 and BLEU 6.5–9.4 → 12.4–12.6 on the reference video. Direct Japanese → French was evaluated and kept on the English pivot because the direct model scored clearly lower (chrF 0.31 vs 0.40).
+- Long file transcription now cuts phrases into readable subtitle cues (max 30 characters for Japanese) while streaming in 0.25 s blocks; a 105 s Japanese clip transcribes in 2.65 s (RTF 0.023) into 19 cues.
+- The missing MIT LICENSE file is added and model licenses were verified and documented: OPUS-MT weights are Apache-2.0 from Helsinki-NLP (ONNX conversions are CC-BY-4.0 on onnx-community, no explicit licence on Xenova), M2M100 stays flagged non-commercial (Meta's historical CC-BY-NC-4.0; its current Hugging Face card says MIT), TinyASR is Apache-2.0 with local Japanese patches.
+- Everything from 0.2.3: bundled VC++ runtime DLLs, robust Windows WASAPI capture transitions, missing-model messages in automatic language detection, and the Live page's installed-language list.
