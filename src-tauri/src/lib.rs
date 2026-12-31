@@ -7,6 +7,7 @@ mod jobs;
 mod live;
 mod shortcuts;
 mod state;
+mod trace;
 mod updater;
 mod windows;
 

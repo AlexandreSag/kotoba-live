@@ -109,7 +109,7 @@ pub fn words_to_segments(words: &[tinyasr::Word]) -> Vec<Segment> {
                 return None;
             }
             let owned: Vec<tinyasr::Word> = group.iter().map(|w| (*w).clone()).collect();
-            let text = join_words(&owned);
+            let text = clean_punctuation(&join_words(&owned));
             if text.trim().is_empty() {
                 return None;
             }
@@ -132,16 +132,394 @@ pub fn words_to_segments(words: &[tinyasr::Word]) -> Vec<Segment> {
 /// Join an open sentence from TinyASR's `Partial { open, tail }`.
 pub fn join_partial(open: &[tinyasr::Word], tail: &[tinyasr::Word]) -> String {
     if open.is_empty() {
-        return join_words(tail);
+        return clean_punctuation(&join_words(tail));
     }
     if tail.is_empty() {
-        return join_words(open);
+        return clean_punctuation(&join_words(open));
     }
     // Join concatenated so cross-boundary spacing is handled consistently.
     let mut all: Vec<tinyasr::Word> = Vec::with_capacity(open.len() + tail.len());
     all.extend_from_slice(open);
     all.extend_from_slice(tail);
-    join_words(&all)
+    clean_punctuation(&join_words(&all))
+}
+
+/// Tidy punctuation produced by the recognizer.
+///
+/// The sentence closer can append an ASCII mark to a word that already ends with a CJK mark
+/// (`。.`), or repeat the same mark (`。。`); Japanese auto-punctuation also occasionally
+/// places a comma right before a full stop (`、。`). Those duplicates hurt both readability
+/// and translation quality, so they are removed here.
+pub fn clean_punctuation(text: &str) -> String {
+    let is_cjk_end = |c: char| matches!(c, '。' | '！' | '？' | '｡');
+    let is_ascii_end = |c: char| matches!(c, '.' | '!' | '?');
+    let mut out = String::with_capacity(text.len());
+    let mut prev: Option<char> = None;
+    for c in text.chars() {
+        if c == ' ' {
+            if prev.is_some_and(|p| is_cjk_end(p) || is_cjk_punct(p)) {
+                continue;
+            }
+            out.push(c);
+            prev = Some(c);
+            continue;
+        }
+        if (is_cjk_end(c) || is_cjk_punct(c)) && out.ends_with(' ') {
+            out.pop();
+            prev = out.chars().last();
+        }
+        if let Some(p) = prev {
+            let duplicate = (is_cjk_end(p) && is_ascii_end(c))
+                || (is_ascii_end(p) && is_cjk_end(c))
+                || (c == p && is_cjk_end(c))
+                || (c == '。' && matches!(p, '、' | '，' | ','));
+            if duplicate {
+                if c == '。' && matches!(p, '、' | '，' | ',') {
+                    out.pop();
+                    out.push(c);
+                    prev = Some(c);
+                }
+                continue;
+            }
+            if c == '.' && p == '.' {
+                let dots = out.chars().rev().take_while(|&x| x == '.').count();
+                if dots >= 3 {
+                    continue;
+                }
+            }
+        }
+        out.push(c);
+        prev = Some(c);
+    }
+    out
+}
+
+/// A readable subtitle cue cut out of a longer text, with its character span in that text.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CuePiece {
+    pub text: String,
+    /// Character offset of the first character of the cue in the source text.
+    pub start: usize,
+    /// Character offset just past the last character of the cue in the source text.
+    pub end: usize,
+}
+
+/// Preferred maximum length of a subtitle cue: 30 characters for CJK scripts, 46 for
+/// space-delimited scripts (about two lines in the overlay at the default font size).
+pub fn subtitle_char_limit(text: &str) -> usize {
+    subtitle_char_limit_scaled(text, 1.0)
+}
+
+/// [`subtitle_char_limit`] scaled by the translation profile (fast: shorter cues,
+/// quality: longer cues). Keeps a readable minimum of 12 characters.
+pub fn subtitle_char_limit_scaled(text: &str, scale: f32) -> usize {
+    let mut total = 0usize;
+    let mut cjk = 0usize;
+    for c in text.chars() {
+        if c.is_whitespace() {
+            continue;
+        }
+        total += 1;
+        if is_cjk(c) {
+            cjk += 1;
+        }
+    }
+    let base = if total > 0 && cjk * 3 >= total {
+        30
+    } else {
+        46
+    };
+    if (scale - 1.0).abs() < f32::EPSILON {
+        return base;
+    }
+    ((base as f32) * scale).round().max(12.0) as usize
+}
+
+/// Sentence character ranges `(start, end)` following the same rules as [`split_sentences`].
+fn sentence_ranges(chars: &[char]) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    let mut i = 0usize;
+    while i < chars.len() {
+        let c = chars[i];
+        let is_cjk_end = matches!(c, '。' | '！' | '？' | '｡');
+        let is_latin_end = matches!(c, '.' | '!' | '?' | '‼' | '⁉');
+        if is_cjk_end || is_latin_end {
+            let mut j = i + 1;
+            while j < chars.len()
+                && matches!(
+                    chars[j],
+                    '.' | '!'
+                        | '?'
+                        | '。'
+                        | '！'
+                        | '？'
+                        | '…'
+                        | '」'
+                        | '』'
+                        | '”'
+                        | '"'
+                        | '\''
+                        | ')'
+                        | '）'
+                        | ']'
+                )
+            {
+                if matches!(chars[j], '」' | '』' | '”' | '"' | '\'' | ')' | '）' | ']')
+                    && j > i + 1
+                {
+                    break;
+                }
+                j += 1;
+            }
+            let mut boundary = is_cjk_end;
+            if is_latin_end && !is_cjk_end {
+                boundary = j >= chars.len() || chars[j].is_whitespace();
+                if c == '.' && j == i + 1 {
+                    let prev = if i > 0 { chars[i - 1] } else { ' ' };
+                    if prev.is_ascii_digit() && j < chars.len() && chars[j].is_ascii_digit() {
+                        boundary = false;
+                    }
+                    if boundary {
+                        let before: String =
+                            chars[start..i].iter().collect::<String>().to_lowercase();
+                        let last_word = before.split_whitespace().last().unwrap_or("");
+                        if matches!(
+                            last_word,
+                            "m" | "mme"
+                                | "mlle"
+                                | "dr"
+                                | "pr"
+                                | "mr"
+                                | "mrs"
+                                | "ms"
+                                | "st"
+                                | "vs"
+                                | "etc"
+                                | "no"
+                                | "n°"
+                                | "fig"
+                                | "p"
+                                | "pp"
+                                | "ex"
+                                | "cf"
+                                | "env"
+                                | "av"
+                                | "apr"
+                                | "j.-c"
+                        ) {
+                            boundary = false;
+                        }
+                    }
+                }
+            }
+            if boundary {
+                out.push((start, j));
+                let mut k = j;
+                while k < chars.len() && chars[k].is_whitespace() {
+                    k += 1;
+                }
+                start = k;
+                i = k;
+                continue;
+            }
+            i = j;
+            continue;
+        }
+        i += 1;
+    }
+    if start < chars.len() {
+        out.push((start, chars.len()));
+    }
+    out
+}
+
+/// Cut `text` into readable subtitle cues of at most `max_chars` characters (plus any
+/// trailing punctuation), preferring sentence ends, then clause punctuation and spaces.
+pub fn split_cues(text: &str, max_chars: usize) -> Vec<CuePiece> {
+    let max_chars = max_chars.max(12);
+    let chars: Vec<char> = text.chars().collect();
+    let mut out: Vec<CuePiece> = Vec::new();
+    let push_trimmed = |out: &mut Vec<CuePiece>, mut s: usize, mut e: usize| {
+        while s < e && chars[s].is_whitespace() {
+            s += 1;
+        }
+        while e > s && chars[e - 1].is_whitespace() {
+            e -= 1;
+        }
+        if s < e {
+            out.push(CuePiece {
+                text: chars[s..e].iter().collect(),
+                start: s,
+                end: e,
+            });
+        }
+    };
+    for (s0, e0) in sentence_ranges(&chars) {
+        let mut s = s0;
+        let e = e0;
+        while s < e && chars[s].is_whitespace() {
+            s += 1;
+        }
+        while s < e && e - s > max_chars {
+            let hard = s + max_chars;
+            let min_break = s + (max_chars / 3).max(4);
+            let mut cut = None;
+            let mut i = hard.min(e - 1);
+            while i > min_break {
+                let prev = chars[i - 1];
+                let next = chars[i];
+                let clause = matches!(
+                    prev,
+                    '、' | '，'
+                        | ','
+                        | ';'
+                        | '；'
+                        | ':'
+                        | '：'
+                        | '・'
+                        | '—'
+                        | '–'
+                        | '…'
+                        | '」'
+                        | '』'
+                        | '）'
+                        | ')'
+                        | '”'
+                        | '"'
+                );
+                if clause || next.is_whitespace() {
+                    cut = Some(i);
+                    break;
+                }
+                i -= 1;
+            }
+            let c = cut.unwrap_or(hard).min(e);
+            push_trimmed(&mut out, s, c);
+            s = c;
+            while s < e && chars[s].is_whitespace() {
+                s += 1;
+            }
+        }
+        push_trimmed(&mut out, s, e);
+    }
+    out
+}
+
+/// The active cue of an open sentence: the latest readable piece that fits a subtitle line.
+/// Returns the cue's starting character offset in `text` together with the cue text.
+pub fn partial_cue(text: &str, max_chars: usize) -> (usize, String) {
+    match split_cues(text, max_chars).pop() {
+        Some(p) => (p.start, p.text),
+        None => (0, String::new()),
+    }
+}
+
+/// Letters and digits only — the characters counted for timing interpolation.
+pub fn normalized_char_count(text: &str) -> usize {
+    text.chars().filter(|c| c.is_alphanumeric()).count()
+}
+
+/// Normalized (letters/digits) length of the first `char_idx` characters of `text`.
+pub fn normalized_prefix_count(text: &str, char_idx: usize) -> usize {
+    text.chars()
+        .take(char_idx)
+        .filter(|c| c.is_alphanumeric())
+        .count()
+}
+
+/// Interpolate a stream time (ms) for `abs_n` normalized characters using partial-update
+/// anchors `(normalized chars, stream time ms)` sorted by length, falling back to a linear
+/// distribution over the segment.
+fn anchor_time_ms(
+    anchors: &[(usize, u64)],
+    abs_n: usize,
+    norm_offset: usize,
+    seg_norm: usize,
+    seg_start: u64,
+    seg_end: u64,
+) -> u64 {
+    let linear = || -> u64 {
+        let frac =
+            (abs_n.saturating_sub(norm_offset) as f64 / seg_norm.max(1) as f64).clamp(0.0, 1.0);
+        seg_start + ((seg_end.saturating_sub(seg_start)) as f64 * frac).round() as u64
+    };
+    if anchors.is_empty() {
+        return linear();
+    }
+    if let Some(lo) = anchors.iter().rev().find(|a| a.0 <= abs_n) {
+        if let Some(hi) = anchors.iter().find(|a| a.0 >= abs_n) {
+            if hi.0 == lo.0 {
+                return lo.1.clamp(seg_start, seg_end);
+            }
+            let frac = (abs_n - lo.0) as f64 / (hi.0 - lo.0) as f64;
+            let t = lo.1 as f64 + (hi.1 as f64 - lo.1 as f64) * frac;
+            return (t.round() as u64).clamp(seg_start, seg_end);
+        }
+        // Beyond the last anchor: run on to the segment end when the anchor is inside it.
+        let seg_end_n = norm_offset + seg_norm;
+        if lo.0 > norm_offset && lo.0 < seg_end_n && seg_end > lo.1 {
+            let frac = (abs_n - lo.0) as f64 / (seg_end_n - lo.0) as f64;
+            let t = lo.1 as f64 + (seg_end as f64 - lo.1 as f64) * frac;
+            return (t.round() as u64).clamp(seg_start, seg_end);
+        }
+    }
+    linear()
+}
+
+/// Split a finalized segment into readable subtitle cues, interpolating each cut time from
+/// the partial-update anchors (see [`anchor_time_ms`]). `norm_offset` is the normalized
+/// length of text committed earlier in the same batch (when a single TinyASR phrase spans
+/// several segments).
+pub fn split_segment_into_cues(
+    seg: &Segment,
+    anchors: &[(usize, u64)],
+    norm_offset: usize,
+) -> Vec<Segment> {
+    split_segment_into_cues_scaled(seg, anchors, norm_offset, 1.0)
+}
+
+/// [`split_segment_into_cues`] with a cue-length scale (see [`subtitle_char_limit_scaled`]).
+pub fn split_segment_into_cues_scaled(
+    seg: &Segment,
+    anchors: &[(usize, u64)],
+    norm_offset: usize,
+    scale: f32,
+) -> Vec<Segment> {
+    let limit = subtitle_char_limit_scaled(&seg.text, scale);
+    let pieces = split_cues(&seg.text, limit);
+    if pieces.len() <= 1 {
+        let mut whole = seg.clone();
+        whole.text = clean_punctuation(&whole.text);
+        return vec![whole];
+    }
+    let seg_norm = normalized_char_count(&seg.text).max(1);
+    let seg_start = seg.start_ms;
+    let seg_end = seg.end_ms.max(seg_start + pieces.len() as u64 * 100);
+    let mut out = Vec::with_capacity(pieces.len());
+    let mut cursor = seg_start;
+    for (i, piece) in pieces.iter().enumerate() {
+        let end_ms = if i + 1 == pieces.len() {
+            seg_end
+        } else {
+            let abs_n = norm_offset + normalized_prefix_count(&seg.text, piece.end);
+            let room = seg_end.saturating_sub((pieces.len() - 1 - i) as u64 * 120);
+            let t = anchor_time_ms(anchors, abs_n, norm_offset, seg_norm, seg_start, seg_end);
+            t.max(cursor.saturating_add(120))
+                .min(room.max(cursor + 120))
+        };
+        let cue_end = end_ms.max(cursor + 120);
+        let mut cue = Segment::new(cursor, cue_end, piece.text.clone());
+        cue.words = vec![Word {
+            text: piece.text.clone(),
+            start_ms: cursor,
+            end_ms: cue_end,
+            join: false,
+        }];
+        out.push(cue);
+        cursor = end_ms;
+    }
+    out
 }
 
 /// Split text into sentences while keeping the terminating punctuation.
@@ -572,6 +950,87 @@ mod tests {
         assert_eq!(
             polish_translation("東京 は 日本 の 首都 です 。", "ja"),
             "東京は日本の首都です。"
+        );
+    }
+
+    #[test]
+    fn cleans_duplicate_punctuation() {
+        assert_eq!(clean_punctuation("ヤコブのはしご。."), "ヤコブのはしご。");
+        assert_eq!(clean_punctuation("俺をよ!"), "俺をよ!");
+        assert_eq!(clean_punctuation("本当に、。すごい"), "本当に。すごい");
+        assert_eq!(clean_punctuation("ええ 。"), "ええ。");
+        assert_eq!(clean_punctuation("待って..."), "待って...");
+        assert_eq!(clean_punctuation("。。"), "。");
+    }
+
+    #[test]
+    fn splits_long_japanese_into_readable_cues() {
+        let text = "板取裕二は始まりののろしなんだ。あれが少ないと生き続ける限り呪いの連鎖は止まらない、俺はお前らを信用してない。";
+        assert_eq!(subtitle_char_limit(text), 30);
+        let cues = split_cues(text, 30);
+        assert!(cues.len() >= 3, "cues: {cues:?}");
+        assert!(
+            cues.iter().all(|c| c.text.chars().count() <= 31),
+            "cues: {cues:?}"
+        );
+        // Cues cover the text in order without gaps.
+        let chars: Vec<char> = text.chars().collect();
+        let mut pos = 0usize;
+        for cue in &cues {
+            assert!(cue.start >= pos);
+            let piece: String = chars[cue.start..cue.end].iter().collect();
+            assert_eq!(piece, cue.text);
+            pos = cue.end;
+        }
+        assert_eq!(cues.last().unwrap().end, chars.len());
+        assert!(cues.iter().any(|c| c.text.ends_with('、')));
+    }
+
+    #[test]
+    fn scaled_cue_limits_follow_profile() {
+        let ja = "あいうえおかきくけこさしすせそたちつてとなにぬねの";
+        assert_eq!(subtitle_char_limit(ja), 30);
+        assert_eq!(subtitle_char_limit_scaled(ja, 1.0), 30);
+        assert_eq!(subtitle_char_limit_scaled(ja, 0.8), 24);
+        let quality = subtitle_char_limit_scaled(ja, 1.15);
+        assert!((34..=35).contains(&quality), "{quality}");
+        let latin = "This is a fairly long English sentence used to test cue scaling.";
+        assert_eq!(subtitle_char_limit(latin), 46);
+        assert!(subtitle_char_limit_scaled(latin, 0.8) < 46);
+        assert!(subtitle_char_limit_scaled(latin, 1.15) > 46);
+    }
+
+    #[test]
+    fn partial_cue_keeps_the_tail() {
+        let text = "術式が剥奪されて死ぬかもしれない、こいつらはどこまで行っても呪いなんだ。";
+        let (start, cue) = partial_cue(text, 30);
+        assert!(start > 0 || text.chars().count() <= 30);
+        assert!(text.chars().skip(start).collect::<String>() == cue);
+        assert!(cue.chars().count() <= 30);
+        assert!(cue.ends_with('。'));
+        // Short text stays whole.
+        let (s0, whole) = partial_cue("痛み。", 30);
+        assert_eq!((s0, whole.as_str()), (0, "痛み。"));
+    }
+
+    #[test]
+    fn splits_segments_with_anchor_timing() {
+        let text = "最初の文です。二番目の、少し長い文がここにあります。最後の文です。";
+        let seg = Segment::new(1_000, 10_000, text);
+        // Anchors place the first sentence end at 3 s and the rest at 9 s.
+        let anchors = vec![(6usize, 3_000u64), (30, 9_000)];
+        let cues = split_segment_into_cues(&seg, &anchors, 0);
+        assert!(cues.len() >= 2, "cues: {cues:?}");
+        assert_eq!(cues[0].start_ms, 1_000);
+        assert!(cues[0].end_ms <= 3_500, "first cue: {:?}", cues[0]);
+        assert!(cues.windows(2).all(|w| w[0].end_ms <= w[1].start_ms));
+        assert_eq!(cues.last().unwrap().end_ms, 10_000);
+        assert_eq!(
+            cues.iter()
+                .map(|c| c.text.as_str())
+                .collect::<Vec<_>>()
+                .join(""),
+            text
         );
     }
 

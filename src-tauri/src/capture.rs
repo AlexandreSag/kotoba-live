@@ -26,6 +26,8 @@ use cpal::{
 use kotoba_core::audio::Ffmpeg;
 use kotoba_core::resampler::StreamResampler;
 use kotoba_core::types::{AudioDeviceInfo, AudioSourceKind};
+
+use crate::trace;
 use serde::Serialize;
 
 /// Messages sent from the capture thread to the recognition worker.
@@ -192,6 +194,17 @@ pub fn start_capture(
         }
     }
 
+    // Linux system audio: record the sink monitor directly over the PulseAudio
+    // protocol with a 20 ms fragment. CPAL's PulseAudio host leaves the server
+    // fragment at its ~2 s default (or drops audio with a tiny fixed buffer),
+    // which delays every live caption by up to two seconds.
+    #[cfg(target_os = "linux")]
+    if source == AudioSourceKind::System {
+        if let Ok(handle) = start_pulse_monitor(device_name.as_deref(), tx.clone()) {
+            return Ok(handle);
+        }
+    }
+
     let stop = Arc::new(AtomicBool::new(false));
     let stop_thread = stop.clone();
     let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
@@ -214,6 +227,182 @@ pub fn start_capture(
             Err("audio device did not start within 10 seconds".into())
         }
     }
+}
+
+/// Low-latency PulseAudio/PipeWire monitor capture (Linux system audio).
+///
+/// Returns `Err` when the requested device cannot be resolved or the server refuses
+/// the stream, in which case the caller falls back to the CPAL path.
+#[cfg(target_os = "linux")]
+fn start_pulse_monitor(
+    device_name: Option<&str>,
+    tx: mpsc::Sender<CaptureMsg>,
+) -> Result<CaptureHandle, String> {
+    use futures::executor::block_on;
+    use pulseaudio::protocol::{self, ChannelMap, SampleFormat, SampleSpec};
+
+    let client = pulseaudio::Client::from_env(c"kotoba-live")
+        .map_err(|e| format!("connect to PulseAudio: {e}"))?;
+    let server = block_on(client.server_info()).map_err(|e| format!("server info: {e}"))?;
+    let sinks = block_on(client.list_sinks()).map_err(|e| format!("list sinks: {e}"))?;
+    let sources = block_on(client.list_sources()).map_err(|e| format!("list sources: {e}"))?;
+    let monitors: Vec<&protocol::SourceInfo> = sources
+        .iter()
+        .filter(|s| s.monitor_of_sink_index.is_some())
+        .collect();
+    if monitors.is_empty() {
+        return Err("no PulseAudio/PipeWire monitor source found for system audio".into());
+    }
+    let source = if let Some(name) = device_name {
+        let want = name.trim().to_lowercase();
+        if want.is_empty() {
+            default_monitor(&monitors, &sinks, &server)
+        } else {
+            match monitors.iter().find(|s| {
+                let sname = s.name.to_string_lossy().to_lowercase();
+                let desc = s
+                    .description
+                    .as_ref()
+                    .map(|d| d.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                sname == want || desc == want || desc.contains(&want) || want.contains(&sname)
+            }) {
+                Some(s) => s,
+                None => return Err(format!("system audio source '{name}' was not found")),
+            }
+        }
+    } else {
+        default_monitor(&monitors, &sinks, &server)
+    };
+
+    let rate = match source.sample_spec.sample_rate {
+        8000..=192000 => source.sample_spec.sample_rate,
+        _ => 48_000,
+    };
+    let channels: u8 = 2;
+    let bytes_per_second = rate * channels as u32 * 2;
+    let fragment_size = (bytes_per_second / 50).max(256); // 20 ms of s16 samples
+    let params = protocol::RecordStreamParams {
+        sample_spec: SampleSpec {
+            format: SampleFormat::S16Le,
+            channels,
+            sample_rate: rate,
+        },
+        channel_map: ChannelMap::stereo(),
+        source_index: Some(source.index),
+        source_name: None,
+        buffer_attr: protocol::stream::BufferAttr {
+            max_length: u32::MAX,
+            fragment_size,
+            ..Default::default()
+        },
+        flags: protocol::stream::StreamFlags {
+            start_corked: true,
+            adjust_latency: true,
+            ..Default::default()
+        },
+        ..Default::default()
+    };
+
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_thread = stop.clone();
+    let (ready_tx, ready_rx) = mpsc::channel::<Result<(), String>>();
+    let resampler = Arc::new(Mutex::new(StreamResampler::new_to_target(rate)));
+    let cap_total = Arc::new(Mutex::new(0usize));
+    let join = thread::Builder::new()
+        .name("kotoba-pulse-capture".into())
+        .spawn(move || {
+            let tx_cb = tx.clone();
+            let resampler_cb = resampler.clone();
+            let total_cb = cap_total.clone();
+            let created = block_on(client.create_record_stream(params, move |buf: &[u8]| {
+                if buf.len() < 4 {
+                    return;
+                }
+                let mut mono: Vec<f32> = Vec::with_capacity(buf.len() / 4);
+                for frame in buf.chunks_exact(4) {
+                    let l = i16::from_le_bytes([frame[0], frame[1]]) as f32 / 32768.0;
+                    let r = i16::from_le_bytes([frame[2], frame[3]]) as f32 / 32768.0;
+                    mono.push((l + r) * 0.5);
+                }
+                if let Ok(mut r) = resampler_cb.lock() {
+                    let out = r.process(&mono);
+                    if !out.is_empty() {
+                        if trace::enabled() {
+                            if let Ok(mut total) = total_cb.lock() {
+                                *total += out.len();
+                                trace::event(
+                                    "cap",
+                                    serde_json::json!({
+                                        "samples": out.len(),
+                                        "total": *total,
+                                    }),
+                                );
+                            }
+                        }
+                        let _ = tx_cb.send(CaptureMsg::Audio(out));
+                    }
+                }
+            }));
+            let stream = match created {
+                Ok(stream) => stream,
+                Err(e) => {
+                    let _ = ready_tx.send(Err(format!("PulseAudio record stream: {e}")));
+                    return;
+                }
+            };
+            if let Err(e) = block_on(stream.uncork()) {
+                let _ = ready_tx.send(Err(format!("PulseAudio uncork: {e}")));
+                return;
+            }
+            let _ = ready_tx.send(Ok(()));
+            while !stop_thread.load(Ordering::Relaxed) {
+                thread::sleep(Duration::from_millis(25));
+            }
+            drop(stream);
+            drop(client);
+        })
+        .map_err(|e| format!("cannot spawn capture thread: {e}"))?;
+    match ready_rx.recv_timeout(Duration::from_secs(10)) {
+        Ok(Ok(())) => Ok(CaptureHandle {
+            stop,
+            join: Some(join),
+        }),
+        Ok(Err(e)) => {
+            stop.store(true, Ordering::Relaxed);
+            let _ = join.join();
+            Err(e)
+        }
+        Err(_) => {
+            stop.store(true, Ordering::Relaxed);
+            let _ = join.join();
+            Err("PulseAudio capture did not start within 10 seconds".into())
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn default_monitor<'a>(
+    monitors: &[&'a pulseaudio::protocol::SourceInfo],
+    sinks: &[pulseaudio::protocol::SinkInfo],
+    server: &pulseaudio::protocol::ServerInfo,
+) -> &'a pulseaudio::protocol::SourceInfo {
+    let default_sink = server
+        .default_sink_name
+        .as_ref()
+        .map(|n| n.to_string_lossy().to_string());
+    let default_index = sinks
+        .iter()
+        .find(|s| Some(s.name.to_string_lossy().to_string()) == default_sink)
+        .map(|s| s.index);
+    default_index
+        .and_then(|idx| {
+            monitors
+                .iter()
+                .find(|s| s.monitor_of_sink_index == Some(idx))
+                .copied()
+        })
+        .unwrap_or(monitors[0])
 }
 
 fn run_capture_thread(
@@ -320,31 +509,67 @@ fn build_and_play(
     let channels = supported.channels() as usize;
     let rate = supported.sample_rate();
     let format = supported.sample_format();
+    ensure_supported_format(format)?;
     let config: cpal::StreamConfig = supported.into();
     let resampler = Arc::new(Mutex::new(StreamResampler::new_to_target(rate)));
-    let err_tx = tx.clone();
-    let err_fn = move |e: CpalError| {
-        if is_transient_capture_error(e.kind()) {
-            return;
-        }
-        let _ = err_tx.send(CaptureMsg::Error(format!("capture stream error: {e}")));
-    };
-    let stream = match format {
-        SampleFormat::F32 => build_typed::<f32>(&device, &config, channels, resampler, tx, err_fn),
-        SampleFormat::F64 => build_typed::<f64>(&device, &config, channels, resampler, tx, err_fn),
-        SampleFormat::I16 => build_typed::<i16>(&device, &config, channels, resampler, tx, err_fn),
-        SampleFormat::U16 => build_typed::<u16>(&device, &config, channels, resampler, tx, err_fn),
-        SampleFormat::I32 => build_typed::<i32>(&device, &config, channels, resampler, tx, err_fn),
-        SampleFormat::I8 => build_typed::<i8>(&device, &config, channels, resampler, tx, err_fn),
-        SampleFormat::U8 => build_typed::<u8>(&device, &config, channels, resampler, tx, err_fn),
-        SampleFormat::I64 => build_typed::<i64>(&device, &config, channels, resampler, tx, err_fn),
-        other => return Err(format!("unsupported audio sample format: {other:?}")),
-    }
-    .map_err(|e| format!("cannot open audio stream: {e}"))?;
+    let attempt = build_stream_for_format(
+        format,
+        &device,
+        &config,
+        channels,
+        resampler.clone(),
+        tx.clone(),
+    );
+    let stream = attempt.map_err(|e| format!("cannot open audio stream: {e}"))?;
     stream
         .play()
         .map_err(|e| format!("cannot start audio stream: {e}"))?;
     Ok(stream)
+}
+
+fn ensure_supported_format(format: SampleFormat) -> Result<(), String> {
+    match format {
+        SampleFormat::F32
+        | SampleFormat::F64
+        | SampleFormat::I16
+        | SampleFormat::U16
+        | SampleFormat::I32
+        | SampleFormat::I8
+        | SampleFormat::U8
+        | SampleFormat::I64 => Ok(()),
+        other => Err(format!("unsupported audio sample format: {other:?}")),
+    }
+}
+
+fn make_err_fn(tx: mpsc::Sender<CaptureMsg>) -> impl FnMut(CpalError) + Send + 'static {
+    move |e: CpalError| {
+        if is_transient_capture_error(e.kind()) {
+            return;
+        }
+        let _ = tx.send(CaptureMsg::Error(format!("capture stream error: {e}")));
+    }
+}
+
+fn build_stream_for_format(
+    format: SampleFormat,
+    device: &cpal::Device,
+    config: &cpal::StreamConfig,
+    channels: usize,
+    resampler: Arc<Mutex<StreamResampler>>,
+    tx: mpsc::Sender<CaptureMsg>,
+) -> Result<cpal::Stream, cpal::Error> {
+    let err_fn = make_err_fn(tx.clone());
+    match format {
+        SampleFormat::F32 => build_typed::<f32>(device, config, channels, resampler, tx, err_fn),
+        SampleFormat::F64 => build_typed::<f64>(device, config, channels, resampler, tx, err_fn),
+        SampleFormat::I16 => build_typed::<i16>(device, config, channels, resampler, tx, err_fn),
+        SampleFormat::U16 => build_typed::<u16>(device, config, channels, resampler, tx, err_fn),
+        SampleFormat::I32 => build_typed::<i32>(device, config, channels, resampler, tx, err_fn),
+        SampleFormat::I8 => build_typed::<i8>(device, config, channels, resampler, tx, err_fn),
+        SampleFormat::U8 => build_typed::<u8>(device, config, channels, resampler, tx, err_fn),
+        SampleFormat::I64 => build_typed::<i64>(device, config, channels, resampler, tx, err_fn),
+        _ => unreachable!("format checked by ensure_supported_format"),
+    }
 }
 
 /// Errors that do not invalidate the capture stream.
@@ -371,6 +596,7 @@ where
     f32: FromSample<T>,
 {
     let channels = channels.max(1);
+    let mut cap_total: usize = 0;
     device.build_input_stream::<T, _, _>(
         config.clone(),
         move |data: &[T], _: &cpal::InputCallbackInfo| {
@@ -390,6 +616,13 @@ where
             if let Ok(mut r) = resampler.lock() {
                 let out = r.process(&mono);
                 if !out.is_empty() {
+                    if trace::enabled() {
+                        cap_total += out.len();
+                        trace::event(
+                            "cap",
+                            serde_json::json!({ "samples": out.len(), "total": cap_total }),
+                        );
+                    }
                     let _ = tx.send(CaptureMsg::Audio(out));
                 }
             }

@@ -53,7 +53,10 @@ export interface LiveSettings {
   beam: number;
 }
 
+export type TranslationProfile = "fast" | "balanced" | "quality";
+
 export interface TranslationSettings {
+  profile: TranslationProfile;
   device: "auto" | "cpu" | "gpu";
   threads: number;
   maxCharsPerChunk: number;

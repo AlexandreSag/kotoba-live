@@ -347,6 +347,8 @@ impl LiveSettings {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct TranslationSettings {
+    /// `fast`, `balanced` or `quality` (latency / quality trade-off).
+    pub profile: String,
     /// `auto`, `cpu` or `gpu` (GPU is used when the build and hardware support it).
     pub device: String,
     /// CPU threads for ONNX Runtime (0 = automatic).
@@ -359,6 +361,7 @@ pub struct TranslationSettings {
 impl Default for TranslationSettings {
     fn default() -> Self {
         Self {
+            profile: "balanced".into(),
             device: default_device(),
             threads: 0,
             max_chars_per_chunk: default_max_chars(),
@@ -369,6 +372,9 @@ impl Default for TranslationSettings {
 
 impl TranslationSettings {
     pub fn sanitized(mut self) -> Self {
+        if !matches!(self.profile.as_str(), "fast" | "balanced" | "quality") {
+            self.profile = "balanced".into();
+        }
         if !matches!(self.device.as_str(), "auto" | "cpu" | "gpu") {
             self.device = "auto".into();
         }
@@ -526,6 +532,24 @@ mod tests {
         let partial = AppSettings::load(&path);
         assert_eq!(partial.ui_language, "en");
         assert_eq!(partial.live.target_language, "fr");
+    }
+
+    #[test]
+    fn translation_profile_defaults_and_fallback() {
+        let s = TranslationSettings::default();
+        assert_eq!(s.profile, "balanced");
+        let fast = TranslationSettings {
+            profile: "fast".into(),
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(fast.profile, "fast");
+        let unknown = TranslationSettings {
+            profile: "turbo".into(),
+            ..Default::default()
+        }
+        .sanitized();
+        assert_eq!(unknown.profile, "balanced");
     }
 
     #[test]

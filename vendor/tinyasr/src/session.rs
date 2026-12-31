@@ -12,7 +12,7 @@ use alloc::string::String;
 use alloc::vec;
 use alloc::vec::Vec;
 
-use crate::model::Token;
+use crate::model::{Token, Units};
 
 #[cfg(not(feature = "std"))]
 use crate::compat::F64Ext;
@@ -40,9 +40,50 @@ const ONSET: usize = 5;
 /// Frames of speech (0.4 s) behind words that stay when the next re-decode writes nothing.
 const HEARD: usize = 10;
 /// Audio a re-decode must have heard after a sentence end it writes before that sentence is frozen (s).
-const SURE: f64 = 1.5;
+const SURE: f64 = 0.9;
+
+fn env_f64(name: &str, default: f64) -> f64 {
+    #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+    if let Ok(v) = std::env::var(name) {
+        if let Ok(s) = v.parse::<f64>() {
+            if s >= 0.0 {
+                return s;
+            }
+        }
+    }
+    let _ = name;
+    default
+}
+
+fn sure() -> f64 {
+    env_f64("KOTOBA_LIVE_SURE_S", SURE)
+}
+
+fn end_tol() -> f64 {
+    env_f64("KOTOBA_LIVE_END_TOL_S", 0.5)
+}
 /// Re-decoded length that forces a cut at the longest pause.
 pub(crate) const CAP: i64 = 20 * SR;
+
+/// Re-decoded length that forces a cut at the longest pause (env override for tuning).
+/// Character-unit languages (Japanese/Chinese) have no spaces and often omit full
+/// stops in streaming text, so their open region is capped much sooner: the cut
+/// picks the longest pause between units, which keeps committed lines timely.
+fn cap_samples(units: Units) -> i64 {
+    #[cfg(all(feature = "std", not(target_arch = "wasm32")))]
+    if let Ok(v) = std::env::var("KOTOBA_LIVE_CAP_S") {
+        if let Ok(s) = v.parse::<f64>() {
+            if s > 0.0 {
+                return (s * SR as f64) as i64;
+            }
+        }
+    }
+    if units == Units::Char {
+        10 * SR
+    } else {
+        CAP
+    }
+}
 /// Silence after the audio of a full pass (the model writes the last word only once it has heard some).
 pub(crate) const TAIL: usize = 12800;
 
@@ -276,7 +317,10 @@ impl<'m> Session<'m> {
     }
 
     fn stream_words(&self) -> Vec<W> {
-        words(&self.m.asr.pieces, &self.stoks, 0.0)
+        units(
+            words(&self.m.asr.pieces, &self.stoks, 0.0),
+            self.m.asr.langs[self.lang].units,
+        )
     }
 
     /// Frames [a, b) of the kept buffer, with their voiced flags. Clamped: at a sentence end the current frame's
@@ -492,7 +536,13 @@ impl<'m> Session<'m> {
                 ..*t
             })
             .collect();
-        let all = words(&self.m.asr.pieces, &tk, 0.0);
+        // Kotoba Live: cut words into their language's timed units (characters for CJK)
+        // before tracking the open sentence, so sentence ends and pauses inside a long
+        // space-less utterance can freeze it early.
+        let all = units(
+            words(&self.m.asr.pieces, &tk, 0.0),
+            self.m.asr.langs[self.lang].units,
+        );
         let prev = core::mem::take(&mut self.open);
         // the left context's own words are dropped
         let o0 = self.open0 as f64 / SR as f64 - 0.02;
@@ -581,12 +631,12 @@ impl<'m> Session<'m> {
             .rev()
             .find(|&j| is_end(&ws[j].w, &self.m.asr.langs[self.lang]))
         {
-            let heard = (self.full_at as f64 / SR as f64 - ws[j].te) >= SURE;
+            let heard = (self.full_at as f64 / SR as f64 - ws[j].te) >= sure();
             if !heard
                 || !self
                     .prev_ends
                     .iter()
-                    .any(|(te, w)| (te - ws[j].te).abs() < 0.12 && *w == norm(&ws[j].w))
+                    .any(|(te, w)| (te - ws[j].te).abs() < end_tol() && *w == norm(&ws[j].w))
             {
                 return;
             }
@@ -595,7 +645,7 @@ impl<'m> Session<'m> {
             return;
         }
         // no dot: when the re-decoded audio passes CAP, cut at the longest pause between words
-        if self.dec_len > CAP && ws.len() > 1 {
+        if self.dec_len > cap_samples(self.m.asr.langs[self.lang].units) && ws.len() > 1 {
             if let Some(j) = longest_pause(ws) {
                 let cut = at(j);
                 self.freeze(j + 1, cut, CTX);

@@ -105,30 +105,57 @@ with two overlapping bilingual caption cards (`src/assets/brand/`).
 ### Live transcription
 
 ```
-CPAL capture ──► 16 kHz mono resampler ──► 1600-sample batches
-      │                                         │
-      │ (auto) tinylid detection window         ▼
-      │                                    TinyASR session
-      │                                         │
-      │        Event::Partial / Commit / Replace ▼
-      │                                   EvState (partial text, segments)
-      │                                         │
-      │               ┌─────────────────────────┼──────────────────────┐
-      │               ▼                         ▼                      ▼
-      │       translation thread        live://snapshot         WAV recording
-      │       (dedicated, per-commit    (UI + overlay)          (for the editor)
-      │        and optional partial)
+System audio: PulseAudio monitor stream (20 ms fragments, direct client)
+Microphone : CPAL input stream
+      │
       ▼
- live://level (audio level, elapsed time) ──► level meter & timer
+16 kHz mono resampler ──► CaptureMsg::Audio channel
+      │
+      │ (auto) tinylid detection window
+      ▼
+Worker thread: 40 ms slices fed to the TinyASR session (bounded queue)
+      │
+      │  Event::Partial / Commit / Replace
+      ▼
+EvState: sentence freeze + cue segmentation (profile-scaled line length) +
+         partial-time anchors for long-sentence cue timing
+      │
+      ├─► live://snapshot (segments + rolling partial cue)
+      ├─► WAV recording (editor)
+      └─► TransCtx queue ──► dedicated translation thread
+                             • commits first, in order, never dropped
+                             • partial: latest-wins slot, stale jobs skipped
+                             • results applied directly to the snapshot
 ```
 
 - `live_start` validates the request against installed models, persists the live
   preferences, raises the overlay (if `overlayAutoShow`) and spawns a worker thread.
+- On Linux, system audio is captured directly from the PulseAudio/PipeWire monitor
+  source (`pulseaudio` crate) with a 20 ms fragment size, `adjust_latency` and a
+  `u32::MAX` buffer, avoiding CPAL's server-default ~2 s fragments (measured capture
+  latency went from ~1.9 s bursts to 0 ms median). CPAL remains the microphone and
+  non-Linux path.
 - With `language = auto`, audio is buffered until tinylid produces a confident guess
   (minimum `autoDetectSeconds`, hard cap 20 s) before the ASR model is loaded. Japanese is
   re-mapped to the script chosen in settings (`ja`, `ja-Hira`, `ja-Kana`).
-- Translation runs on a dedicated worker so decoding never blocks capture. Partial
-  translations are optional; committed segments are translated in order.
+- The translation route is preloaded and warmed up (one tiny inference per pack, encoder
+  + decoder sessions and KV-cache tensors) before the session reports `Listening`, so the
+  first partial translation no longer pays model load or allocator warm-up.
+- Translation runs on a dedicated worker with an `Arc<TranslationEngine>`; the KV cache
+  values returned by ONNX Runtime are owned and fed back as views (zero-copy). A commit
+  queue preserves order and an optional single-slot partial queue keeps only the newest
+  cue, so obsolete intermediate translations are discarded instead of accumulating delay.
+  The engine runs greedy decoding by default.
+- **Translation profiles** (`TranslationSettings.profile`, UI selector):
+  - `fast` — shorter cues (0.8× limit), smaller decode budget (1.5× input, cap 160) and
+    shorter chunk size (0.7×), partial cues from 3 characters.
+  - `balanced` — default (cue limit 30 CJK / 46 Latin characters, 2× budget cap 240,
+    full chunk size, partial cues from 4 characters).
+  - `quality` — wider cues (1.15×), larger budget (2.8×, cap 320), wider chunks (1.4×),
+    partial translations debounced 120 ms so the cue settles before being sent.
+- The trace facility (`KOTOBA_TRACE=/path/file.jsonl`) records session lifecycle,
+  partial metadata, commits, snapshots, capture/push timing and translation queue stats
+  for offline latency and accuracy analysis.
 - `live_stop` flushes the recogniser, waits briefly for pending translations, finalises
   the WAV, stores the transcript in history and emits `live://snapshot` (`idle`) and
   `live://finished` (with the full `Transcript`).
@@ -137,13 +164,18 @@ CPAL capture ──► 16 kHz mono resampler ──► 1600-sample batches
 
 ```
 probe (ffprobe) → decode to 16 kHz mono (ffmpeg, cancellable) → language mode
-  → transcribe_pcm (auto LID or fixed model) → optional translation
-  → history.save → job://progress events → editor
+  → transcribe_pcm (auto LID or fixed model, 0.25 s streaming chunks, bounded memory)
+  → readable cue segmentation (long phrases split to subtitle line length)
+  → chunked translation (profile-scaled chunk size) → history.save
+  → job://progress events → editor
 ```
 
 Progress phases: `probing`, `decodingAudio`, `detectingLanguage | loadingModel`,
 `transcribing`, `translating`, `done | failed | cancelled`. `cancel_job` flips the job's
-atomic flag; ffmpeg and the ASR loop check it cooperatively.
+atomic flag; ffmpeg and the ASR loop check it cooperatively. Long files are processed as
+a stream of small blocks: audio is fed in 0.25 s chunks and committed phrases are cut
+into subtitle cues as they arrive, so hours-long recordings do not produce oversized
+segments, and translation splits each cue into model-sized chunks.
 
 ### Subtitle burn-in
 
@@ -241,6 +273,16 @@ Browser media access is restricted to files explicitly authorised by `probe_medi
 - **Burn-in** selects hardware H.264 encoders (`h264_nvenc`, `h264_qsv`, `h264_amf`,
   `h264_videotoolbox`) when the user chooses one; the encoder name is validated against
   an allow-list before being passed to FFmpeg and falls back to `libx264` otherwise.
+  NVENC runs with `-preset p5 -rc vbr -cq <crf>` (constant-quality VBR), keeping the
+  subtitles filter on CPU frames while the H.264 encode runs on the GPU.
+- **TinyASR Japanese patches** (local vendor patches, `vendor/tinyasr`): Japanese models
+  emit space-less text as one "word", so Japanese is treated as character units (one
+  timed unit per character) for sentence freezing, cue timing and display; Japanese
+  full-width sentence ends (`。！？`), full stop and comma-trim rules are supplied when
+  the model file omits them; sentence-end confirmation tolerates 0.5 s token-time jitter
+  and a shorter 0.9 s sure-audio window; character-unit languages cap their open
+  re-decode region at 10 s and cut at the longest pause. These changes cut partial
+  latency by more than half and produce readable per-sentence commits.
 
 ## Windows packaging
 
@@ -303,16 +345,17 @@ In-app updates use `tauri-plugin-updater` against the public GitHub release feed
 
 ## Testing and benchmarks
 
-- `cargo test -p kotoba-core -p kotoba-cli` — 56 unit tests covering settings, text
+- `cargo test -p kotoba-core -p kotoba-cli` — 63 unit tests covering settings, text
   segmentation, formats, resampler, WAV, model manifest/download, history, ASR/translation
   helpers, hardware-encoder argument selection, GPU device resolution and error codes.
 - `npm test` — Vitest suites for formatting, subtitle style computation, error mapping,
   route planning and dictionary completeness.
 - Headless end-to-end testing: setting `KOTOBA_LIVE_TEST_AUDIO` makes `capture.rs` stream a
   real audio file through the live pipeline (optionally via `KOTOBA_LIVE_TEST_SPEED`), and
-  `KOTOBA_START_ROUTE` / `KOTOBA_AUTOSTART_LIVE` drive the UI in Xvfb. The real CPAL path
-  was also exercised without the feeder against a PulseAudio null-sink monitor (system
-  audio) and a pipe source (microphone). `KOTOBA_ORT_LOG=1` prints ONNX Runtime provider
-  registration and node placement for GPU diagnostics.
+  `KOTOBA_START_ROUTE` / `KOTOBA_AUTOSTART_LIVE` drive the UI in Xvfb. The real system
+  audio path (`pulseaudio` monitor stream) was exercised with a PulseAudio null sink fed
+  by `paplay` playing YouTube audio, measuring speech-to-display latency from the trace
+  (`KOTOBA_TRACE`) against the played WAV aligned to the app recording. `KOTOBA_ORT_LOG=1`
+  prints ONNX Runtime provider registration and node placement for GPU diagnostics.
 - `scripts/bench.sh` runs the `kotoba bench` command against real models and writes
   reproducible numbers (see `docs/BENCHMARKS.md`).

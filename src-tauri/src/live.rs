@@ -6,10 +6,10 @@
 //! The session audio is written to a WAV file so the finished transcript can be replayed
 //! and edited in the editor.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::Arc;
+use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -17,7 +17,11 @@ use kotoba_core::asr::{AsrRuntime, LidEngine};
 use kotoba_core::languages::{asr_code, base_language, translation_code};
 use kotoba_core::models::ModelStore;
 use kotoba_core::settings::LiveSettings;
-use kotoba_core::text::{join_partial, words_to_segments};
+use kotoba_core::text::{
+    join_partial, partial_cue, split_segment_into_cues_scaled, subtitle_char_limit_scaled,
+    words_to_segments,
+};
+use kotoba_core::translate::{TranslationEngine, TranslationProfile};
 use kotoba_core::types::{
     AudioSourceKind, ContentMode, LiveSnapshot, LiveStatus, MediaInfo, Segment, SourceKind,
     Transcript, TranscriptionStats,
@@ -30,6 +34,7 @@ use tauri::{AppHandle, Emitter};
 use crate::capture::{self, CaptureHandle, CaptureMsg};
 use crate::error::ApiError;
 use crate::state::AppState;
+use crate::trace;
 use crate::windows;
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -85,35 +90,377 @@ struct LiveRequest {
     threads: u32,
 }
 
-/// Recognition event context shared between the feed loop and the final flush.
-struct EvState<'a> {
-    app: &'a AppHandle,
-    state: &'a AppState,
-    job_tx: Option<mpsc::Sender<TransJob>>,
-    do_translate: bool,
-    partial_enabled: bool,
+/// Shared counters between the live worker and the translation thread.
+struct TransShared {
     partial_seq: u64,
     pending_commits: u32,
-    last_partial_sent: String,
-    last_partial_sent_at: Option<Instant>,
     translation_error: Option<String>,
 }
 
-enum TransJob {
-    Commit { seg_id: String, text: String },
-    Partial { seq: u64, text: String },
+struct CommitJob {
+    seg_id: String,
+    text: String,
+    enqueued_ms: u64,
 }
 
-enum TransResult {
-    Commit {
-        seg_id: String,
-        result: std::result::Result<String, ApiError>,
-    },
-    Partial {
-        seq: u64,
-        text: String,
-        result: std::result::Result<String, ApiError>,
-    },
+struct PartialJob {
+    seq: u64,
+    text: String,
+    enqueued_ms: u64,
+    /// Earliest wall-clock time (epoch ms) the translator should run this job:
+    /// the quality profile lets the cue settle before translating it.
+    not_before_ms: u64,
+}
+
+/// Translation work queue. Commits are translated in order and never dropped; partial
+/// translations use a single latest-wins slot, so stale intermediate texts are discarded
+/// instead of piling up behind the engine.
+#[derive(Default)]
+struct TransQueue {
+    commits: VecDeque<CommitJob>,
+    partial: Option<PartialJob>,
+    closed: bool,
+}
+
+#[derive(Clone)]
+struct TransCtx {
+    queue: Arc<(Mutex<TransQueue>, Condvar)>,
+    shared: Arc<Mutex<TransShared>>,
+    partial_debounce_ms: u64,
+}
+
+impl TransCtx {
+    fn new(translation_error: Option<String>, partial_debounce_ms: u64) -> Self {
+        Self {
+            queue: Arc::new((Mutex::new(TransQueue::default()), Condvar::new())),
+            shared: Arc::new(Mutex::new(TransShared {
+                partial_seq: 0,
+                pending_commits: 0,
+                translation_error,
+            })),
+            partial_debounce_ms,
+        }
+    }
+
+    fn push_commit(&self, seg_id: String, text: String) {
+        let (lock, cv) = &*self.queue;
+        let mut q = lock.lock().unwrap_or_else(|p| p.into_inner());
+        if q.closed {
+            return;
+        }
+        q.commits.push_back(CommitJob {
+            seg_id,
+            text,
+            enqueued_ms: trace::now_ms(),
+        });
+        if let Ok(mut s) = self.shared.lock() {
+            s.pending_commits = s.pending_commits.saturating_add(1);
+        }
+        cv.notify_all();
+    }
+
+    fn push_partial(&self, seq: u64, text: String) {
+        let (lock, cv) = &*self.queue;
+        let mut q = lock.lock().unwrap_or_else(|p| p.into_inner());
+        if q.closed {
+            return;
+        }
+        let now = trace::now_ms();
+        q.partial = Some(PartialJob {
+            seq,
+            text,
+            enqueued_ms: now,
+            not_before_ms: now.saturating_add(self.partial_debounce_ms),
+        });
+        cv.notify_all();
+    }
+
+    fn close(&self) {
+        let (lock, cv) = &*self.queue;
+        let mut q = lock.lock().unwrap_or_else(|p| p.into_inner());
+        q.closed = true;
+        cv.notify_all();
+    }
+
+    fn next_job(&self) -> Option<TransJob> {
+        let (lock, cv) = &*self.queue;
+        let mut q = lock.lock().unwrap_or_else(|p| p.into_inner());
+        loop {
+            if let Some(job) = q.commits.pop_front() {
+                return Some(TransJob::Commit(job));
+            }
+            if let Some(job) = q.partial.take() {
+                let now = trace::now_ms();
+                if now >= job.not_before_ms {
+                    return Some(TransJob::Partial(job));
+                }
+                let wait = Duration::from_millis((job.not_before_ms - now).min(50));
+                q.partial = Some(job);
+                let (guard, _) = cv.wait_timeout(q, wait).unwrap_or_else(|p| p.into_inner());
+                q = guard;
+                continue;
+            }
+            if q.closed {
+                return None;
+            }
+            q = cv.wait(q).unwrap_or_else(|p| p.into_inner());
+        }
+    }
+
+    /// True when a commit is queued or a newer partial has arrived since `seq`: the partial
+    /// job in hand is already obsolete and can be skipped without running the model.
+    fn partial_is_stale(&self, seq: u64) -> bool {
+        let stale_seq = self
+            .shared
+            .lock()
+            .map(|s| s.partial_seq != seq)
+            .unwrap_or(false);
+        if stale_seq {
+            return true;
+        }
+        let (lock, _) = &*self.queue;
+        let q = lock.lock().unwrap_or_else(|p| p.into_inner());
+        !q.commits.is_empty() || q.partial.as_ref().is_some_and(|p| p.seq != seq)
+    }
+
+    fn error(&self) -> Option<String> {
+        self.shared
+            .lock()
+            .ok()
+            .and_then(|s| s.translation_error.clone())
+    }
+
+    fn set_error(&self, message: String) {
+        if let Ok(mut s) = self.shared.lock() {
+            s.translation_error = Some(message);
+        }
+    }
+}
+
+enum TransJob {
+    Commit(CommitJob),
+    Partial(PartialJob),
+}
+
+/// Translation thread: commits first (in order), latest partial otherwise. Results are
+/// applied to the live snapshot directly from this thread, so the UI never waits for the
+/// recognition loop to poll them.
+fn spawn_translator(
+    app: AppHandle,
+    state: AppState,
+    engine: Arc<TranslationEngine>,
+    src: String,
+    tgt: String,
+    ctx: TransCtx,
+) -> Option<thread::JoinHandle<()>> {
+    thread::Builder::new()
+        .name("kotoba-live-translator".into())
+        .spawn(move || {
+            while let Some(job) = ctx.next_job() {
+                let started_ms = trace::now_ms();
+                let started_instant = Instant::now();
+                match job {
+                    TransJob::Commit(job) => {
+                        let wait_ms = started_ms.saturating_sub(job.enqueued_ms);
+                        if trace::enabled() {
+                            trace::event(
+                                "trans_start",
+                                serde_json::json!({
+                                    "kind": "commit",
+                                    "key": job.seg_id,
+                                    "text": job.text,
+                                    "waitMs": wait_ms,
+                                }),
+                            );
+                        }
+                        let result = engine
+                            .translate(&job.text, &src, &tgt)
+                            .map(|o| o.text)
+                            .map_err(ApiError::from);
+                        if trace::enabled() {
+                            let mut ev = serde_json::json!({
+                                "kind": "commit",
+                                "key": job.seg_id,
+                                "text": job.text,
+                                "waitMs": wait_ms,
+                                "inferenceMs": started_instant.elapsed().as_millis() as u64,
+                                "ok": result.is_ok(),
+                            });
+                            match &result {
+                                Ok(o) => ev["output"] = serde_json::json!(o),
+                                Err(e) => ev["error"] = serde_json::json!(e.message),
+                            }
+                            trace::event("trans_done", ev);
+                        }
+                        let e2e_ms = trace::now_ms().saturating_sub(job.enqueued_ms);
+                        if let Ok(mut s) = ctx.shared.lock() {
+                            s.pending_commits = s.pending_commits.saturating_sub(1);
+                        }
+                        match result {
+                            Ok(text) => {
+                                let mut found = false;
+                                let output = text.clone();
+                                publish(&app, &state, |snap| {
+                                    if let Some(seg) =
+                                        snap.segments.iter_mut().find(|s| s.id == job.seg_id)
+                                    {
+                                        seg.translation = Some(text);
+                                        found = true;
+                                    }
+                                    snap.pending_translations =
+                                        snap.pending_translations.saturating_sub(1);
+                                });
+                                if trace::enabled() {
+                                    trace::event(
+                                        "trans_applied",
+                                        serde_json::json!({
+                                            "kind": "commit",
+                                            "key": job.seg_id,
+                                            "applied": found,
+                                            "output": output,
+                                            "e2eMs": e2e_ms,
+                                        }),
+                                    );
+                                }
+                            }
+                            Err(err) => {
+                                let message = err.message.clone();
+                                ctx.set_error(message.clone());
+                                publish(&app, &state, |snap| {
+                                    snap.pending_translations =
+                                        snap.pending_translations.saturating_sub(1);
+                                    snap.translation_error = Some(message);
+                                });
+                                if trace::enabled() {
+                                    trace::event(
+                                        "trans_applied",
+                                        serde_json::json!({
+                                            "kind": "commit",
+                                            "key": job.seg_id,
+                                            "applied": false,
+                                            "error": err.message,
+                                            "e2eMs": e2e_ms,
+                                        }),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                    TransJob::Partial(job) => {
+                        let wait_ms = started_ms.saturating_sub(job.enqueued_ms);
+                        let trace_skip = |reason: &str| {
+                            if trace::enabled() {
+                                trace::event(
+                                    "trans_applied",
+                                    serde_json::json!({
+                                        "kind": "partial",
+                                        "key": job.seq,
+                                        "applied": false,
+                                        "reason": reason,
+                                        "e2eMs": trace::now_ms().saturating_sub(job.enqueued_ms),
+                                    }),
+                                );
+                            }
+                        };
+                        if ctx.partial_is_stale(job.seq) {
+                            trace_skip("stale_seq");
+                            continue;
+                        }
+                        if trace::enabled() {
+                            trace::event(
+                                "trans_start",
+                                serde_json::json!({
+                                    "kind": "partial",
+                                    "key": job.seq,
+                                    "text": job.text,
+                                    "waitMs": wait_ms,
+                                }),
+                            );
+                        }
+                        let result = engine
+                            .translate(&job.text, &src, &tgt)
+                            .map(|o| o.text)
+                            .map_err(ApiError::from);
+                        if trace::enabled() {
+                            let mut ev = serde_json::json!({
+                                "kind": "partial",
+                                "key": job.seq,
+                                "text": job.text,
+                                "waitMs": wait_ms,
+                                "inferenceMs": started_instant.elapsed().as_millis() as u64,
+                                "ok": result.is_ok(),
+                            });
+                            match &result {
+                                Ok(o) => ev["output"] = serde_json::json!(o),
+                                Err(e) => ev["error"] = serde_json::json!(e.message),
+                            }
+                            trace::event("trans_done", ev);
+                        }
+                        let e2e_ms = trace::now_ms().saturating_sub(job.enqueued_ms);
+                        let current_seq = ctx.shared.lock().map(|s| s.partial_seq).unwrap_or(0);
+                        if job.seq != current_seq {
+                            trace_skip("stale_seq");
+                            continue;
+                        }
+                        let current = state.snapshot();
+                        if current.partial_text.trim() != job.text {
+                            trace_skip("text_changed");
+                            continue;
+                        }
+                        match result {
+                            Ok(translated) => {
+                                let output = translated.clone();
+                                publish(&app, &state, |snap| {
+                                    snap.partial_translation = Some(translated);
+                                });
+                                if trace::enabled() {
+                                    trace::event(
+                                        "trans_applied",
+                                        serde_json::json!({
+                                            "kind": "partial",
+                                            "key": job.seq,
+                                            "applied": true,
+                                            "reason": "ok",
+                                            "e2eMs": e2e_ms,
+                                        }),
+                                    );
+                                    trace::event(
+                                        "trans_displayed",
+                                        serde_json::json!({
+                                            "kind": "partial",
+                                            "key": job.seq,
+                                            "output": output,
+                                            "e2eMs": e2e_ms,
+                                        }),
+                                    );
+                                }
+                            }
+                            Err(err) => {
+                                let message = err.message.clone();
+                                ctx.set_error(message.clone());
+                                publish(&app, &state, |snap| {
+                                    snap.translation_error = Some(message);
+                                });
+                                if trace::enabled() {
+                                    trace::event(
+                                        "trans_applied",
+                                        serde_json::json!({
+                                            "kind": "partial",
+                                            "key": job.seq,
+                                            "applied": false,
+                                            "reason": "error",
+                                            "error": err.message,
+                                            "e2eMs": e2e_ms,
+                                        }),
+                                    );
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        })
+        .ok()
 }
 
 fn publish(app: &AppHandle, state: &AppState, f: impl FnOnce(&mut LiveSnapshot)) -> LiveSnapshot {
@@ -126,27 +473,180 @@ fn publish(app: &AppHandle, state: &AppState, f: impl FnOnce(&mut LiveSnapshot))
         live.snapshot.clone()
     };
     let _ = app.emit("live://snapshot", &snap);
+    if trace::enabled() {
+        let segments: Vec<serde_json::Value> = snap
+            .segments
+            .iter()
+            .map(|s| {
+                serde_json::json!({
+                    "id": s.id,
+                    "startMs": s.start_ms,
+                    "endMs": s.end_ms,
+                    "text": s.text,
+                    "translation": s.translation,
+                })
+            })
+            .collect();
+        trace::event(
+            "snapshot",
+            serde_json::json!({
+                "status": format!("{:?}", snap.status),
+                "audioSeconds": snap.audio_seconds,
+                "elapsedMs": snap.elapsed_ms,
+                "partialText": snap.partial_text,
+                "partialTranslation": snap.partial_translation,
+                "pendingTranslations": snap.pending_translations,
+                "segments": segments,
+                "translationError": snap.translation_error,
+                "error": snap.error,
+            }),
+        );
+    }
     snap
 }
 
+fn trace_words(words: &[tinyasr::Word]) -> Vec<serde_json::Value> {
+    words
+        .iter()
+        .map(|w| {
+            serde_json::json!({
+                "text": w.text,
+                "startMs": (w.start * 1000.0).round() as i64,
+                "endMs": (w.end * 1000.0).round() as i64,
+                "join": w.join,
+            })
+        })
+        .collect()
+}
+
+/// Recognition event context shared between the feed loop and the final flush.
+struct EvState<'a> {
+    app: &'a AppHandle,
+    state: &'a AppState,
+    trans: Option<TransCtx>,
+    do_translate: bool,
+    partial_enabled: bool,
+    partial_seq: u64,
+    partial_cue_start: Option<usize>,
+    last_partial_sent: String,
+    /// Normalized (letters/digits) text of the last open sentence seen, used to align
+    /// partial-update time anchors across re-decodes and commits.
+    partial_norm: String,
+    /// `(normalized chars, stream time ms)` pairs recorded from partial updates; used to
+    /// time the cues a long committed sentence is split into.
+    anchors: Vec<(usize, u64)>,
+    translation_error: Option<String>,
+    /// Translation profile: scales the cue length limit and the shortest partial cue.
+    cue_scale: f32,
+    min_partial_chars: usize,
+}
+
 impl EvState<'_> {
+    fn translation_ok(&self) -> bool {
+        self.do_translate
+            && self.translation_error.is_none()
+            && self.trans.as_ref().is_some_and(|t| t.error().is_none())
+    }
+
+    fn consume_committed(&mut self, committed_norm: usize, committed_norm_text: &str) {
+        if committed_norm_text.is_empty() || !self.partial_norm.starts_with(committed_norm_text) {
+            self.anchors.clear();
+            self.partial_norm.clear();
+            return;
+        }
+        self.partial_norm = self.partial_norm[committed_norm_text.len()..].to_string();
+        self.anchors.retain(|(len, _)| *len > committed_norm);
+        for (len, _) in &mut self.anchors {
+            *len -= committed_norm;
+        }
+    }
+
+    fn update_partial_tracking(&mut self, full_text: &str, last_end_ms: u64) {
+        let norm: String = full_text.chars().filter(|c| c.is_alphanumeric()).collect();
+        let n = norm.chars().count();
+        let prev = std::mem::take(&mut self.partial_norm);
+        let prev_len = prev.chars().count();
+        if !prev.is_empty() {
+            if norm.starts_with(&prev) {
+                // normal growth: anchors stay
+            } else if prev.ends_with(&norm) {
+                // a prefix was frozen/committed: shift anchors to the new origin
+                let removed = prev_len.saturating_sub(n);
+                self.anchors.retain(|(len, _)| *len > removed);
+                for (len, _) in &mut self.anchors {
+                    *len -= removed;
+                }
+            } else {
+                self.anchors.clear();
+            }
+        }
+        if n > 0 {
+            while self.anchors.last().is_some_and(|(len, _)| *len >= n) {
+                self.anchors.pop();
+            }
+            let t = self
+                .anchors
+                .last()
+                .map(|(_, t)| (*t).max(last_end_ms))
+                .unwrap_or(last_end_ms);
+            self.anchors.push((n, t));
+            if self.anchors.len() > 128 {
+                let drop = self.anchors.len() - 128;
+                self.anchors.drain(..drop);
+            }
+        }
+        self.partial_norm = norm;
+    }
+
+    fn split_segments(
+        &self,
+        words: &[tinyasr::Word],
+        use_anchors: bool,
+    ) -> (Vec<Segment>, usize, String) {
+        let raw = words_to_segments(words);
+        let anchors: &[(usize, u64)] = if use_anchors { &self.anchors } else { &[] };
+        let mut cues: Vec<Segment> = Vec::new();
+        let mut norm_offset = 0usize;
+        let mut norm_text = String::new();
+        for seg in &raw {
+            let seg_norm_text: String = seg.text.chars().filter(|c| c.is_alphanumeric()).collect();
+            cues.extend(split_segment_into_cues_scaled(
+                seg,
+                anchors,
+                norm_offset,
+                self.cue_scale,
+            ));
+            norm_offset += seg_norm_text.chars().count();
+            norm_text.push_str(&seg_norm_text);
+        }
+        (cues, norm_offset, norm_text)
+    }
+
     fn on_events(&mut self, events: Vec<tinyasr::Event>) {
         for ev in events {
             match ev {
                 tinyasr::Event::Commit(words) => {
-                    let segments = words_to_segments(&words);
-                    let mut to_send: Vec<(String, String)> = Vec::new();
-                    for seg in &segments {
-                        if self.do_translate
-                            && self.translation_error.is_none()
-                            && self.job_tx.is_some()
-                            && !seg.text.trim().is_empty()
-                        {
-                            to_send.push((seg.id.clone(), seg.text.clone()));
-                        }
+                    if trace::enabled() {
+                        trace::event(
+                            "commit",
+                            serde_json::json!({ "words": trace_words(&words) }),
+                        );
                     }
+                    let (segments, norm_offset, norm_text) = self.split_segments(&words, true);
                     if segments.is_empty() {
                         continue;
+                    }
+                    self.consume_committed(norm_offset, &norm_text);
+                    self.partial_cue_start = None;
+                    self.last_partial_sent.clear();
+                    let can_send = self.translation_ok();
+                    let mut to_send: Vec<(String, String)> = Vec::new();
+                    if can_send {
+                        for seg in &segments {
+                            if !seg.text.trim().is_empty() {
+                                to_send.push((seg.id.clone(), seg.text.clone()));
+                            }
+                        }
                     }
                     let n = to_send.len() as u32;
                     publish(self.app, self.state, |snap| {
@@ -155,32 +655,37 @@ impl EvState<'_> {
                         snap.partial_translation = None;
                         snap.pending_translations += n;
                     });
-                    if let Some(tx) = &self.job_tx {
+                    if let Some(trans) = &self.trans {
                         for (seg_id, text) in to_send {
-                            if tx.send(TransJob::Commit { seg_id, text }).is_ok() {
-                                self.pending_commits += 1;
-                            }
+                            trans.push_commit(seg_id, text);
                         }
                     }
                 }
                 tinyasr::Event::Replace(words) => {
-                    let new_segments = words_to_segments(&words);
+                    if trace::enabled() {
+                        trace::event(
+                            "replace",
+                            serde_json::json!({ "words": trace_words(&words) }),
+                        );
+                    }
+                    self.anchors.clear();
+                    self.partial_norm.clear();
+                    self.partial_cue_start = None;
+                    self.last_partial_sent.clear();
+                    let (new_segments, _, _) = self.split_segments(&words, false);
                     let old = self.state.snapshot();
                     let translated: HashMap<String, String> = old
                         .segments
                         .iter()
                         .filter_map(|s| s.translation.as_ref().map(|t| (s.text.clone(), t.clone())))
                         .collect();
+                    let can_send = self.translation_ok();
                     let mut to_send: Vec<(String, String)> = Vec::new();
                     let mut segments: Vec<Segment> = Vec::with_capacity(new_segments.len());
                     for mut seg in new_segments {
                         if let Some(t) = translated.get(&seg.text) {
                             seg.translation = Some(t.clone());
-                        } else if self.do_translate
-                            && self.translation_error.is_none()
-                            && self.job_tx.is_some()
-                            && !seg.text.trim().is_empty()
-                        {
+                        } else if can_send && !seg.text.trim().is_empty() {
                             to_send.push((seg.id.clone(), seg.text.clone()));
                         }
                         segments.push(seg);
@@ -189,108 +694,77 @@ impl EvState<'_> {
                     publish(self.app, self.state, |snap| {
                         snap.segments = segments;
                         snap.pending_translations = n;
+                        snap.partial_text.clear();
+                        snap.partial_translation = None;
                     });
-                    // Outstanding results for replaced segments are ignored by id.
-                    self.pending_commits = n;
-                    if let Some(tx) = &self.job_tx {
+                    if let Some(trans) = &self.trans {
+                        // Outstanding results for replaced segment ids are ignored by id.
                         for (seg_id, text) in to_send {
-                            let _ = tx.send(TransJob::Commit { seg_id, text });
+                            trans.push_commit(seg_id, text);
                         }
                     }
                 }
                 tinyasr::Event::Partial { open, tail } => {
-                    let text = join_partial(&open, &tail);
+                    let full_text = join_partial(&open, &tail);
+                    let last_end_ms = tail
+                        .last()
+                        .or_else(|| open.last())
+                        .map(|w| (w.end.max(0.0) * 1000.0).round() as u64)
+                        .unwrap_or(0);
+                    self.update_partial_tracking(&full_text, last_end_ms);
+                    let (cue_start, cue) = partial_cue(
+                        &full_text,
+                        subtitle_char_limit_scaled(&full_text, self.cue_scale),
+                    );
+                    if cue.is_empty() {
+                        continue;
+                    }
+                    if trace::enabled() {
+                        trace::event(
+                            "partial_meta",
+                            serde_json::json!({
+                                "text": cue,
+                                "fullText": full_text,
+                                "lastEndMs": last_end_ms,
+                            }),
+                        );
+                    }
                     let changed = {
                         let snap = self.state.snapshot();
-                        snap.partial_text != text
+                        snap.partial_text != cue
                     };
                     if !changed {
                         continue;
                     }
-                    let trimmed = text.trim().to_string();
-                    let can_partial = self.do_translate
-                        && self.partial_enabled
-                        && self.translation_error.is_none()
-                        && self.job_tx.is_some()
-                        && self.pending_commits == 0
-                        && trimmed.chars().count() >= 6
-                        && trimmed != self.last_partial_sent
-                        && self
-                            .last_partial_sent_at
-                            .map(|t| t.elapsed() >= Duration::from_millis(750))
-                            .unwrap_or(true)
-                        && !text.ends_with("...");
-                    self.partial_seq += 1;
+                    let new_cue = self.partial_cue_start != Some(cue_start);
+                    self.partial_cue_start = Some(cue_start);
+                    self.partial_seq = self.partial_seq.wrapping_add(1);
                     let seq = self.partial_seq;
+                    if let Some(trans) = &self.trans {
+                        if let Ok(mut s) = trans.shared.lock() {
+                            s.partial_seq = seq;
+                        }
+                    }
                     publish(self.app, self.state, |snap| {
-                        snap.partial_text = text.clone();
-                        snap.partial_translation = None;
+                        snap.partial_text = cue.clone();
+                        if new_cue {
+                            snap.partial_translation = None;
+                        }
                     });
+                    let trimmed = cue.trim().to_string();
+                    let can_partial = self.partial_enabled
+                        && self.translation_ok()
+                        && trimmed.chars().count() >= self.min_partial_chars
+                        && trimmed != self.last_partial_sent
+                        && !trimmed.ends_with("...");
                     if can_partial {
-                        if let Some(tx) = &self.job_tx {
-                            if tx
-                                .send(TransJob::Partial {
-                                    seq,
-                                    text: trimmed.clone(),
-                                })
-                                .is_ok()
-                            {
-                                self.last_partial_sent = trimmed;
-                                self.last_partial_sent_at = Some(Instant::now());
-                            }
+                        if let Some(trans) = &self.trans {
+                            trans.push_partial(seq, trimmed.clone());
+                            self.last_partial_sent = trimmed;
                         }
                     }
                 }
                 tinyasr::Event::Eou { .. } => {}
-            }
-        }
-    }
-
-    fn on_result(&mut self, result: TransResult) {
-        match result {
-            TransResult::Commit { seg_id, result } => {
-                self.pending_commits = self.pending_commits.saturating_sub(1);
-                match result {
-                    Ok(text) => {
-                        publish(self.app, self.state, |snap| {
-                            if let Some(seg) = snap.segments.iter_mut().find(|s| s.id == seg_id) {
-                                seg.translation = Some(text);
-                            }
-                            snap.pending_translations = snap.pending_translations.saturating_sub(1);
-                        });
-                    }
-                    Err(err) => {
-                        let message = err.message.clone();
-                        self.translation_error = Some(message.clone());
-                        publish(self.app, self.state, |snap| {
-                            snap.pending_translations = snap.pending_translations.saturating_sub(1);
-                            snap.translation_error = Some(message);
-                        });
-                    }
-                }
-            }
-            TransResult::Partial { seq, text, result } => {
-                if seq != self.partial_seq {
-                    return;
-                }
-                let current = self.state.snapshot();
-                if current.partial_text.trim() != text {
-                    return;
-                }
-                match result {
-                    Ok(translated) => {
-                        publish(self.app, self.state, |snap| {
-                            snap.partial_translation = Some(translated);
-                        });
-                    }
-                    Err(err) => {
-                        let message = err.message.clone();
-                        self.translation_error = Some(message.clone());
-                        publish(self.app, self.state, |snap| {
-                            snap.translation_error = Some(message);
-                        });
-                    }
-                }
             }
         }
     }
@@ -461,6 +935,9 @@ pub fn live_start(
 }
 
 fn finish_idle(app: &AppHandle, state: &AppState) {
+    if trace::enabled() {
+        trace::event("idle", serde_json::json!({}));
+    }
     publish(app, state, |snap| {
         let source = snap.source;
         *snap = LiveSnapshot::default();
@@ -473,6 +950,9 @@ fn finish_idle(app: &AppHandle, state: &AppState) {
 }
 
 fn fail_worker(app: &AppHandle, state: &AppState, message: String) {
+    if trace::enabled() {
+        trace::event("failed", serde_json::json!({ "message": message }));
+    }
     publish(app, state, |snap| {
         snap.status = LiveStatus::Error;
         snap.error = Some(message);
@@ -495,6 +975,22 @@ fn run_worker(
     let store = state.inner.store.clone();
     let settings = state.settings();
     let started = Instant::now();
+    if trace::enabled() {
+        trace::event(
+            "live_start",
+            serde_json::json!({
+                "sessionId": session_id,
+                "source": format!("{:?}", req.source),
+                "language": req.language,
+                "auto": req.auto,
+                "target": req.target,
+                "beam": req.beam,
+                "threads": req.threads,
+                "partialTranslation": req.partial_translation,
+                "bilingual": req.bilingual,
+            }),
+        );
+    }
 
     // ---- 1. Start capturing audio -----------------------------------------------------
     let (cap_tx, cap_rx) = mpsc::channel::<CaptureMsg>();
@@ -698,6 +1194,53 @@ fn run_worker(
         }
     }
 
+    // Preload and warm up the translation model(s) before listening starts so the first
+    // caption never pays model loading or GPU provider start-up.
+    let translator_engine = if do_translate {
+        let engine = state.translator();
+        let warm_started = Instant::now();
+        if let Some(t) = &req.target {
+            match engine.warmup_route(&src_base, t) {
+                Ok(_) => {
+                    if trace::enabled() {
+                        trace::event(
+                            "translation_ready",
+                            serde_json::json!({
+                                "ms": warm_started.elapsed().as_millis() as u64,
+                                "route": route,
+                            }),
+                        );
+                    }
+                    Some(engine)
+                }
+                Err(e) => {
+                    translation_error = Some(e.to_string());
+                    do_translate = false;
+                    None
+                }
+            }
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+
+    if trace::enabled() {
+        trace::event(
+            "asr_ready",
+            serde_json::json!({
+                "modelLoadMs": model_load_ms,
+                "resolved": resolved_code,
+                "packId": pack_id,
+                "detected": detected_language,
+                "confidence": language_confidence,
+                "route": route,
+                "doTranslate": do_translate,
+            }),
+        );
+    }
+
     // ---- 3. Create streaming session & translator thread -----------------------------
     let mut session = match runtime.new_session(req.beam, false) {
         Ok(s) => s,
@@ -710,34 +1253,25 @@ fn run_worker(
         }
     };
 
-    let (job_tx, job_rx) = mpsc::channel::<TransJob>();
-    let (res_tx, res_rx) = mpsc::channel::<TransResult>();
-    let translator_handle = if do_translate {
-        let engine = state.translator();
-        let src = src_base.clone();
-        let tgt = req.target.clone().unwrap_or_default();
-        Some(thread::spawn(move || {
-            while let Ok(job) = job_rx.recv() {
-                match job {
-                    TransJob::Commit { seg_id, text } => {
-                        let result = engine
-                            .translate(&text, &src, &tgt)
-                            .map(|o| o.text)
-                            .map_err(ApiError::from);
-                        let _ = res_tx.send(TransResult::Commit { seg_id, result });
-                    }
-                    TransJob::Partial { seq, text } => {
-                        let result = engine
-                            .translate(&text, &src, &tgt)
-                            .map(|o| o.text)
-                            .map_err(ApiError::from);
-                        let _ = res_tx.send(TransResult::Partial { seq, text, result });
-                    }
-                }
-            }
-        }))
+    let profile = TranslationProfile::parse(&settings.translation.profile);
+    let trans_ctx: Option<TransCtx> = if do_translate {
+        Some(TransCtx::new(
+            translation_error.clone(),
+            profile.partial_debounce_ms(),
+        ))
     } else {
         None
+    };
+    let translator_handle = match (&translator_engine, &trans_ctx) {
+        (Some(engine), Some(ctx)) => spawn_translator(
+            app.clone(),
+            state.clone(),
+            engine.clone(),
+            src_base.clone(),
+            req.target.clone().unwrap_or_default(),
+            ctx.clone(),
+        ),
+        _ => None,
     };
 
     publish(&app, &state, |snap| {
@@ -760,17 +1294,21 @@ fn run_worker(
     let mut ev = EvState {
         app: &app,
         state: &state,
-        job_tx: if do_translate { Some(job_tx) } else { None },
+        trans: trans_ctx.clone(),
         do_translate,
         partial_enabled: req.partial_translation,
         partial_seq: 0,
-        pending_commits: 0,
+        partial_cue_start: None,
         last_partial_sent: String::new(),
-        last_partial_sent_at: None,
+        partial_norm: String::new(),
+        anchors: Vec::new(),
         translation_error: translation_error.clone(),
+        cue_scale: profile.cue_scale(),
+        min_partial_chars: profile.min_partial_chars(),
     };
 
     // Feed audio buffered during language detection (auto mode).
+    const FEED_SLICE: usize = 640; // 40 ms at 16 kHz: one recognizer frame
     let initial_buffer = std::mem::take(&mut pending);
     let mut fatal: Option<String> = None;
     let feed = |chunk: &[f32],
@@ -780,15 +1318,32 @@ fn run_worker(
                 wav: &mut Option<WavWriter>,
                 audio_samples: &mut usize| {
         let t = Instant::now();
+        if trace::enabled() {
+            trace::event(
+                "push_start",
+                serde_json::json!({ "fedBefore": *audio_samples as u64, "slice": chunk.len() }),
+            );
+        }
         let events = session.push(chunk);
-        *busy_ms += t.elapsed().as_millis() as u64;
+        let elapsed = t.elapsed().as_millis() as u64;
+        *busy_ms += elapsed;
+        if trace::enabled() {
+            trace::event(
+                "push_end",
+                serde_json::json!({
+                    "ms": elapsed,
+                    "busy": *busy_ms,
+                    "events": events.len(),
+                }),
+            );
+        }
         ev.on_events(events);
         if let Some(w) = wav.as_mut() {
             let _ = w.push_samples(chunk);
         }
         *audio_samples += chunk.len();
     };
-    for chunk in initial_buffer.chunks(4_000) {
+    for chunk in initial_buffer.chunks(FEED_SLICE) {
         feed(
             chunk,
             &mut session,
@@ -802,8 +1357,14 @@ fn run_worker(
     // ---- 4. Main real-time loop ------------------------------------------------------
     let mut current_level = 0f32;
     let mut last_level_emit = Instant::now() - Duration::from_secs(1);
+    let mut last_trace_tick = Instant::now();
     while !stop.load(Ordering::Relaxed) {
-        match cap_rx.recv_timeout(Duration::from_millis(12)) {
+        let wait = if pending.len() >= FEED_SLICE {
+            Duration::from_millis(1)
+        } else {
+            Duration::from_millis(12)
+        };
+        match cap_rx.recv_timeout(wait) {
             Ok(CaptureMsg::Audio(chunk)) => pending.extend(chunk),
             Ok(CaptureMsg::Error(e)) => {
                 fatal = Some(e);
@@ -828,11 +1389,13 @@ fn run_worker(
         if fatal.is_some() {
             break;
         }
-        while let Ok(result) = res_rx.try_recv() {
-            ev.on_result(result);
-        }
-        if pending.len() >= 1_600 {
-            let chunk: Vec<f32> = pending.drain(..).collect();
+        // Feed complete recognizer frames as soon as they are available instead of
+        // batching everything captured while the previous decode ran: partial captions
+        // are emitted after every 40 ms slice rather than once per capture buffer.
+        let mut slices = 0;
+        while pending.len() >= FEED_SLICE && slices < 8 {
+            slices += 1;
+            let chunk: Vec<f32> = pending.drain(..FEED_SLICE).collect();
             let rms = (chunk.iter().map(|v| v * v).sum::<f32>() / chunk.len() as f32).sqrt();
             current_level = (rms * 4.5).clamp(0.0, 1.0);
             feed(
@@ -842,6 +1405,21 @@ fn run_worker(
                 &mut busy_ms,
                 &mut wav,
                 &mut audio_samples,
+            );
+        }
+        if trace::enabled() && last_trace_tick.elapsed() >= Duration::from_millis(100) {
+            last_trace_tick = Instant::now();
+            let audio_secs = audio_samples as f32 / 16_000.0;
+            trace::event(
+                "tick",
+                serde_json::json!({
+                    "elapsedMs": started.elapsed().as_millis() as u64,
+                    "capturedSamples": audio_samples + pending.len(),
+                    "fedSamples": audio_samples,
+                    "pendingSamples": pending.len(),
+                    "busyMs": busy_ms,
+                    "rtf": if audio_secs > 0.0 { busy_ms as f32 / (audio_secs * 1000.0) } else { 0.0 },
+                }),
             );
         }
         if last_level_emit.elapsed() >= Duration::from_millis(50) {
@@ -873,7 +1451,10 @@ fn run_worker(
     if let Some(err) = fatal {
         capture.stop();
         drop(session);
-        ev.job_tx = None;
+        ev.trans = None;
+        if let Some(ctx) = &trans_ctx {
+            ctx.close();
+        }
         if let Some(h) = translator_handle {
             let _ = h.join();
         }
@@ -902,13 +1483,16 @@ fn run_worker(
     capture.stop();
 
     // Stop accepting new jobs; wait for outstanding committed translations.
-    ev.job_tx = None;
-    let wait_started = Instant::now();
-    while ev.pending_commits > 0 && wait_started.elapsed() < Duration::from_secs(12) {
-        match res_rx.recv_timeout(Duration::from_millis(100)) {
-            Ok(result) => ev.on_result(result),
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break,
+    ev.trans = None;
+    if let Some(ctx) = &trans_ctx {
+        ctx.close();
+        let wait_started = Instant::now();
+        loop {
+            let pending_commits = ctx.shared.lock().map(|s| s.pending_commits).unwrap_or(0);
+            if pending_commits == 0 || wait_started.elapsed() >= Duration::from_secs(12) {
+                break;
+            }
+            thread::sleep(Duration::from_millis(5));
         }
     }
     if let Some(h) = translator_handle {
@@ -916,7 +1500,11 @@ fn run_worker(
     }
 
     // Make sure every segment has a translation when translation is active.
-    let mut final_error = ev.translation_error.clone();
+    let mut final_error = if let Some(ctx) = &trans_ctx {
+        ctx.error()
+    } else {
+        ev.translation_error.clone()
+    };
     if do_translate && final_error.is_none() {
         let engine = state.translator();
         let unfinished: Vec<(String, String)> = state
@@ -1034,6 +1622,17 @@ fn run_worker(
         });
         // Persist to history (ignore storage failure: the transcript is still returned).
         let _ = state.inner.history.save(&transcript);
+        if trace::enabled() {
+            trace::event(
+                "finished",
+                serde_json::json!({
+                    "audioMs": audio_duration_ms,
+                    "busyMs": busy_ms,
+                    "segments": transcript.segments.len(),
+                    "segmentsWithTranslation": transcript.segments.iter().filter(|s| s.translation.is_some()).count(),
+                }),
+            );
+        }
 
         // Reset snapshot then announce the finished transcript.
         publish(&app, &state, |snap| {
@@ -1059,6 +1658,9 @@ fn run_worker(
 /// Stop the active session. The worker finalizes the transcript and emits
 /// `live://finished` shortly after.
 pub fn live_stop(app: &AppHandle, state: &AppState) -> Result<(), ApiError> {
+    if trace::enabled() {
+        trace::event("stop_requested", serde_json::json!({}));
+    }
     let stop_flag = {
         let mut live = state
             .inner

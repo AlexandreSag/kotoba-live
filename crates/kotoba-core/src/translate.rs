@@ -16,7 +16,7 @@ use std::time::Instant;
 
 use ort::session::builder::GraphOptimizationLevel;
 use ort::session::{Session, SessionInputValue};
-use ort::value::Tensor;
+use ort::value::{DynValue, Tensor};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -25,9 +25,83 @@ use crate::languages::translation_code;
 use crate::models::{ModelCategory, ModelPack, ModelStore};
 use crate::text::{chunk_text, polish_translation};
 
+/// Latency / quality trade-off of the local translation engine.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TranslationProfile {
+    /// Short cues, immediate partial updates, small decode budget.
+    Fast,
+    /// Default: balanced cue length and decode budget.
+    Balanced,
+    /// Wider chunks, larger decode budget, partial translations debounced until
+    /// the live cue settles.
+    Quality,
+}
+
+impl TranslationProfile {
+    pub fn parse(value: &str) -> Self {
+        match value {
+            "fast" => Self::Fast,
+            "quality" => Self::Quality,
+            _ => Self::Balanced,
+        }
+    }
+
+    /// Time a live partial translation waits for the cue to stop changing.
+    pub fn partial_debounce_ms(self) -> u64 {
+        match self {
+            Self::Quality => 120,
+            _ => 0,
+        }
+    }
+
+    /// Shortest partial cue worth translating.
+    pub fn min_partial_chars(self) -> usize {
+        match self {
+            Self::Fast => 3,
+            Self::Balanced => 4,
+            Self::Quality => 6,
+        }
+    }
+
+    /// Scale applied to the subtitle cue character limit.
+    pub fn cue_scale(self) -> f32 {
+        match self {
+            Self::Fast => 0.8,
+            Self::Balanced => 1.0,
+            Self::Quality => 1.15,
+        }
+    }
+
+    fn max_new_factor(self) -> f32 {
+        match self {
+            Self::Fast => 1.5,
+            Self::Balanced => 2.0,
+            Self::Quality => 2.8,
+        }
+    }
+
+    fn max_new_cap(self) -> usize {
+        match self {
+            Self::Fast => 160,
+            Self::Balanced => 240,
+            Self::Quality => 320,
+        }
+    }
+
+    fn chunk_scale(self) -> f32 {
+        match self {
+            Self::Fast => 0.7,
+            Self::Balanced => 1.0,
+            Self::Quality => 1.4,
+        }
+    }
+}
+
 /// Translation engine configuration (mirrors `TranslationSettings`).
 #[derive(Debug, Clone)]
 pub struct TranslationConfig {
+    /// `fast`, `balanced` or `quality`.
+    pub profile: String,
     /// `auto`, `cpu` or `gpu`.
     pub device: String,
     /// Worker threads (0 = automatic).
@@ -40,6 +114,7 @@ pub struct TranslationConfig {
 impl Default for TranslationConfig {
     fn default() -> Self {
         Self {
+            profile: "balanced".into(),
             device: "auto".into(),
             threads: 0,
             max_chars_per_chunk: 180,
@@ -48,9 +123,16 @@ impl Default for TranslationConfig {
     }
 }
 
+impl TranslationConfig {
+    pub fn profile(&self) -> TranslationProfile {
+        TranslationProfile::parse(&self.profile)
+    }
+}
+
 impl From<&crate::settings::TranslationSettings> for TranslationConfig {
     fn from(s: &crate::settings::TranslationSettings) -> Self {
         Self {
+            profile: s.profile.clone(),
             device: s.device.clone(),
             threads: s.threads,
             max_chars_per_chunk: s.max_chars_per_chunk,
@@ -97,12 +179,6 @@ struct ModelParams {
     bad_ids: Vec<i64>,
 }
 
-struct PastEntry {
-    name: String,
-    shape: Vec<usize>,
-    data: Vec<f32>,
-}
-
 struct LoadedSession {
     engine: EngineKind,
     src_lang: String,
@@ -115,6 +191,7 @@ struct LoadedSession {
     decoder_has_cache_branch: bool,
     present_names: Vec<String>,
     m2m_lang_tokens: HashMap<String, i64>,
+    profile: TranslationProfile,
 }
 
 fn translation_err(msg: impl Into<String>) -> KotobaError {
@@ -480,6 +557,7 @@ impl LoadedSession {
             decoder_has_cache_branch,
             present_names,
             m2m_lang_tokens,
+            profile: config.profile(),
         };
         let _ = started;
         Ok(session)
@@ -536,36 +614,53 @@ impl LoadedSession {
             .max_positions
             .saturating_sub(input_tokens + 4)
             .max(16);
-        let heuristic = (input_tokens * 2 + 16).clamp(24, 240);
+        let profile = self.profile;
+        let factor = profile.max_new_factor();
+        let heuristic =
+            ((input_tokens as f32 * factor) as usize + 16).clamp(24, profile.max_new_cap().max(24));
         heuristic.min(hard_cap)
     }
 
     /// Greedy decoding with KV cache. Returns the generated token ids (special tokens excluded).
+    ///
+    /// ONNX Runtime owns the KV cache: the decoder's `present.*` outputs are kept as owned
+    /// values and fed back as views on the following step, and the encoder hidden state is
+    /// kept the same way. Nothing is copied through Rust buffers on each token step.
     fn generate(&mut self, input_ids: &[i64]) -> Result<Vec<i64>> {
         let seq = input_ids.len();
         let seq_t = Tensor::<i64>::from_array(([1usize, seq], input_ids.to_vec()))
             .map_err(ort_err("encoder input"))?;
         let mask_t = Tensor::<i64>::from_array(([1usize, seq], vec![1i64; seq]))
             .map_err(ort_err("encoder mask"))?;
-        let enc_out = self
+        let enc_name = self
+            .encoder
+            .outputs()
+            .first()
+            .map(|o| o.name().to_string())
+            .unwrap_or_else(|| "last_hidden_state".to_string());
+        let mut enc_out = self
             .encoder
             .run(ort::inputs!["input_ids" => seq_t, "attention_mask" => mask_t])
             .map_err(ort_err("encoder run"))?;
-        let (enc_shape_ref, enc_data_ref) = enc_out[0]
-            .try_extract_tensor::<f32>()
-            .map_err(ort_err("encoder output"))?;
-        let enc_shape: Vec<usize> = enc_shape_ref.iter().map(|&x| x as usize).collect();
-        let enc_data: Vec<f32> = enc_data_ref.to_vec();
-        drop(enc_out);
-        if enc_shape.len() != 3 || enc_shape[1] != seq {
-            return Err(translation_err(format!(
-                "unexpected encoder output shape {enc_shape:?}"
-            )));
+        let enc_value = enc_out
+            .remove(enc_name.as_str())
+            .ok_or_else(|| translation_err("encoder produced no output"))?;
+        {
+            let (enc_shape_ref, _) = enc_value
+                .try_extract_tensor::<f32>()
+                .map_err(ort_err("encoder output"))?;
+            let enc_shape: Vec<usize> = enc_shape_ref.iter().map(|&x| x as usize).collect();
+            if enc_shape.len() != 3 || enc_shape[1] != seq {
+                return Err(translation_err(format!(
+                    "unexpected encoder output shape {enc_shape:?}"
+                )));
+            }
         }
+        drop(enc_out);
 
         let p = &self.params;
-        let mut past: Vec<PastEntry> = Vec::new();
         // First step: merged decoders require zero-filled / dummy past tensors even on the no-cache branch.
+        let mut past: Vec<(String, DynValue)> = Vec::with_capacity(p.n_layers * 4);
         for layer in 0..p.n_layers {
             for (suffix, dim) in [
                 ("decoder.key", 1usize),
@@ -575,26 +670,23 @@ impl LoadedSession {
             ] {
                 let shape = vec![1usize, p.heads, dim, p.head_dim];
                 let len: usize = shape.iter().product();
-                past.push(PastEntry {
-                    name: format!("past_key_values.{layer}.{suffix}"),
-                    shape,
-                    data: vec![0.0f32; len],
-                });
+                let tensor = Tensor::<f32>::from_array((shape, vec![0.0f32; len]))
+                    .map_err(ort_err("past tensor"))?
+                    .into_dyn();
+                past.push((format!("past_key_values.{layer}.{suffix}"), tensor));
             }
         }
-        past.sort_by(|a, b| a.name.cmp(&b.name));
-        let mut decoder_names: Vec<String> = past
-            .iter()
-            .filter(|e| e.name.contains(".decoder."))
-            .map(|e| e.name.clone())
-            .collect();
-        decoder_names.sort();
-        let encoder_names: Vec<String> = past
-            .iter()
-            .filter(|e| e.name.contains(".encoder."))
-            .map(|e| e.name.clone())
-            .collect();
-        let _ = encoder_names;
+        past.sort_by(|a, b| a.0.cmp(&b.0));
+
+        let mask_value = Tensor::<i64>::from_array(([1usize, seq], vec![1i64; seq]))
+            .map_err(ort_err("decoder mask"))?
+            .into_dyn();
+        let cache_false = Tensor::<bool>::from_array(([1usize], vec![false]))
+            .map_err(ort_err("cache branch"))?
+            .into_dyn();
+        let cache_true = Tensor::<bool>::from_array(([1usize], vec![true]))
+            .map_err(ort_err("cache branch"))?
+            .into_dyn();
 
         let max_new = self.max_new_tokens(seq);
         let mut generated: Vec<i64> = Vec::new();
@@ -603,68 +695,51 @@ impl LoadedSession {
         let forced = self.forced_first_token();
         let mut step = 0usize;
         let vocab = p.vocab_size;
+        let present_names = self.present_names.clone();
 
         loop {
             if step >= max_new + if forced.is_some() { 1 } else { 0 } {
                 break;
             }
+            let id_t = Tensor::<i64>::from_array(([1usize, 1], vec![cur]))
+                .map_err(ort_err("decoder input"))?;
             let mut feeds: Vec<(String, SessionInputValue)> = Vec::with_capacity(past.len() + 5);
-            feeds.push((
-                "input_ids".into(),
-                Tensor::<i64>::from_array(([1usize, 1], vec![cur]))
-                    .map_err(ort_err("decoder input"))?
-                    .into(),
-            ));
-            feeds.push((
-                "encoder_attention_mask".into(),
-                Tensor::<i64>::from_array(([1usize, seq], vec![1i64; seq]))
-                    .map_err(ort_err("decoder mask"))?
-                    .into(),
-            ));
+            feeds.push(("input_ids".into(), id_t.into()));
+            feeds.push(("encoder_attention_mask".into(), (&mask_value).into()));
             if self.encoder_needs_hidden {
-                feeds.push((
-                    "encoder_hidden_states".into(),
-                    Tensor::<f32>::from_array((enc_shape.clone(), enc_data.clone()))
-                        .map_err(ort_err("encoder hidden"))?
-                        .into(),
-                ));
+                feeds.push(("encoder_hidden_states".into(), (&enc_value).into()));
             }
             if self.decoder_has_cache_branch {
-                feeds.push((
-                    "use_cache_branch".into(),
-                    Tensor::<bool>::from_array(([1usize], vec![step > 0]))
-                        .map_err(ort_err("cache branch"))?
-                        .into(),
-                ));
+                let flag = if step > 0 { &cache_true } else { &cache_false };
+                feeds.push(("use_cache_branch".into(), flag.into()));
             }
-            for entry in &past {
-                feeds.push((
-                    entry.name.clone(),
-                    Tensor::<f32>::from_array((entry.shape.clone(), entry.data.clone()))
-                        .map_err(ort_err("past tensor"))?
-                        .into(),
-                ));
+            for (name, value) in &past {
+                feeds.push((name.clone(), value.into()));
             }
-            let outs = self.decoder.run(feeds).map_err(ort_err("decoder run"))?;
-            let (logit_shape, logits) = outs["logits"]
-                .try_extract_tensor::<f32>()
-                .map_err(ort_err("logits"))?;
-            let dims: Vec<usize> = logit_shape.iter().map(|&x| x as usize).collect();
-            if dims.len() != 3 {
-                return Err(translation_err(format!("unexpected logits shape {dims:?}")));
-            }
-            let row = &logits[logits.len() - vocab..];
-
-            let best: i64;
-            if step == 0 {
-                if let Some(f) = forced {
-                    best = f;
-                } else {
-                    best = select_token(row, &p.bad_ids, None, &all_generated, p.start_id);
+            let mut outs = self.decoder.run(feeds).map_err(ort_err("decoder run"))?;
+            let logits_value = outs
+                .remove("logits")
+                .ok_or_else(|| translation_err("decoder produced no logits"))?;
+            let best: i64 = {
+                let (logit_shape, logits) = logits_value
+                    .try_extract_tensor::<f32>()
+                    .map_err(ort_err("logits"))?;
+                let dims: Vec<usize> = logit_shape.iter().map(|&x| x as usize).collect();
+                if dims.len() != 3 {
+                    return Err(translation_err(format!("unexpected logits shape {dims:?}")));
                 }
-            } else {
-                best = select_token(row, &p.bad_ids, None, &all_generated, p.start_id);
-            }
+                let row = &logits[logits.len() - vocab..];
+                if step == 0 {
+                    if let Some(f) = forced {
+                        f
+                    } else {
+                        select_token(row, &p.bad_ids, None, &all_generated, p.start_id)
+                    }
+                } else {
+                    select_token(row, &p.bad_ids, None, &all_generated, p.start_id)
+                }
+            };
+            drop(logits_value);
 
             let is_forced_step = step == 0 && forced.is_some();
             if !is_forced_step {
@@ -678,49 +753,46 @@ impl LoadedSession {
             }
             cur = best;
 
-            // Update KV cache: decoder entries are replaced every step; encoder entries only exist at step 0.
             if !self.decoder_has_cache_branch {
-                // A non-merged decoder would have no cache branch; not produced by our packs.
                 return Err(translation_err(
                     "decoder model lacks use_cache_branch input",
                 ));
             }
-            let wanted: Vec<&String> = self
-                .present_names
-                .iter()
-                .filter(|n| n.contains(".decoder.") || step == 0)
-                .collect();
-            let mut new_entries: Vec<PastEntry> = if step == 0 {
-                Vec::with_capacity(wanted.len())
-            } else {
-                past.iter()
-                    .filter(|e| e.name.contains(".encoder."))
-                    .map(|e| PastEntry {
-                        name: e.name.clone(),
-                        shape: e.shape.clone(),
-                        data: e.data.clone(),
-                    })
-                    .collect()
-            };
-            for name in wanted {
-                let key = name.replace("present.", "past_key_values.");
-                let (shape_ref, data_ref) = outs[name.as_str()]
-                    .try_extract_tensor::<f32>()
-                    .map_err(ort_err("present tensor"))?;
-                new_entries.push(PastEntry {
-                    name: key,
-                    shape: shape_ref.iter().map(|&x| x as usize).collect(),
-                    data: data_ref.to_vec(),
-                });
+            // Update KV cache: decoder entries are replaced every step; encoder entries are
+            // produced once at step 0 and kept as-is afterwards.
+            let mut new_entries: Vec<(String, DynValue)> = Vec::with_capacity(past.len());
+            if step > 0 {
+                for (name, value) in past.drain(..) {
+                    if name.contains(".encoder.") {
+                        new_entries.push((name, value));
+                    }
+                }
             }
-            new_entries.sort_by(|a, b| a.name.cmp(&b.name));
+            let mut produced_encoder: Vec<(String, DynValue)> = Vec::new();
+            for name in &present_names {
+                if step > 0 && !name.contains(".decoder.") {
+                    continue;
+                }
+                if let Some(value) = outs.remove(name.as_str()) {
+                    let key = name.replace("present.", "past_key_values.");
+                    if key.contains(".encoder.") {
+                        produced_encoder.push((key, value));
+                    } else {
+                        new_entries.push((key, value));
+                    }
+                }
+            }
+            if step == 0 {
+                new_entries.extend(produced_encoder);
+            }
+            drop(outs);
+            new_entries.sort_by(|a, b| a.0.cmp(&b.0));
             past = new_entries;
             step += 1;
             if generated.len() >= max_new {
                 break;
             }
         }
-        let _ = decoder_names;
         Ok(generated)
     }
 
@@ -855,6 +927,55 @@ impl TranslationEngine {
         }
     }
 
+    /// Load the model pack(s) needed for a language pair without translating anything.
+    pub fn preload_route(&self, src: &str, tgt: &str) -> Result<Vec<String>> {
+        let src_code = translation_code(src);
+        let tgt_code = translation_code(tgt);
+        if src_code == tgt_code || tgt_code.is_empty() {
+            return Ok(Vec::new());
+        }
+        let route = self
+            .store
+            .translation_route(&src_code, &tgt_code)
+            .map_err(|missing| KotobaError::NoTranslationRoute {
+                src: src_code.clone(),
+                tgt: tgt_code.clone(),
+                missing: if missing.is_empty() {
+                    "no model provides this language pair".into()
+                } else {
+                    missing.join(", ")
+                },
+            })?;
+        for pack_id in &route {
+            self.get_session(pack_id)?;
+        }
+        Ok(route)
+    }
+
+    /// Load the route's packs and run one tiny translation so graph optimisation and GPU
+    /// provider initialisation finish before real captions arrive. Returns the route.
+    pub fn warmup_route(&self, src: &str, tgt: &str) -> Result<Vec<String>> {
+        let route = self.preload_route(src, tgt)?;
+        for pack_id in &route {
+            let session_arc = self.get_session(pack_id)?;
+            let mut session = session_arc
+                .lock()
+                .map_err(|_| translation_err("translation session lock poisoned"))?;
+            let base_src = crate::languages::base_language(&session.src_lang);
+            let sample = if matches!(base_src.as_str(), "ja" | "zh" | "yue") {
+                "こんにちは。"
+            } else {
+                "Hello."
+            };
+            if let Err(e) = session.translate_chunk(sample) {
+                if self.config.device == "gpu" {
+                    return Err(e);
+                }
+            }
+        }
+        Ok(route)
+    }
+
     fn get_session(&self, pack_id: &str) -> Result<Arc<Mutex<LoadedSession>>> {
         {
             let map = self
@@ -898,7 +1019,9 @@ impl TranslationEngine {
             .ok_or_else(|| KotobaError::ModelNotInstalled(pack_id.to_string()))?
             .clone();
         let tgt = pack.target_language.clone().unwrap_or_default();
-        let max_chars = self.config.max_chars_per_chunk.max(40) as usize;
+        let base = self.config.max_chars_per_chunk.max(40) as f32;
+        let max_chars =
+            ((base * self.config.profile().chunk_scale()).round() as usize).clamp(40, 640);
         let chunks = chunk_text(text, max_chars);
         if chunks.is_empty() {
             return Ok(String::new());
@@ -1212,6 +1335,29 @@ mod tests {
             caps.runtime.contains("ONNX Runtime 1.31"),
             "{}",
             caps.runtime
+        );
+    }
+
+    #[test]
+    fn translation_profiles_trade_budget_for_speed() {
+        assert_eq!(TranslationProfile::parse("fast"), TranslationProfile::Fast);
+        assert_eq!(
+            TranslationProfile::parse("quality"),
+            TranslationProfile::Quality
+        );
+        assert_eq!(
+            TranslationProfile::parse("anything else"),
+            TranslationProfile::Balanced
+        );
+        assert!(TranslationProfile::Fast.cue_scale() < TranslationProfile::Balanced.cue_scale());
+        assert_eq!(TranslationProfile::Balanced.cue_scale(), 1.0);
+        assert!(TranslationProfile::Quality.cue_scale() > TranslationProfile::Balanced.cue_scale());
+        assert!(TranslationProfile::Quality.max_new_cap() > TranslationProfile::Fast.max_new_cap());
+        assert_eq!(TranslationProfile::Quality.partial_debounce_ms(), 120);
+        assert_eq!(TranslationProfile::Fast.partial_debounce_ms(), 0);
+        assert!(
+            TranslationProfile::Fast.min_partial_chars()
+                < TranslationProfile::Quality.min_partial_chars()
         );
     }
 

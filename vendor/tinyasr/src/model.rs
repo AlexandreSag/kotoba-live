@@ -1767,6 +1767,27 @@ fn file_langs(w: &Tensors, n: usize) -> R<Vec<LangInfo>> {
                 .get(&crate::compat::cat_idx("lang.", k, ".trim"))
                 .cloned()
                 .unwrap_or_default();
+            // Kotoba Live: Japanese is written without spaces, so the model emits a whole
+            // utterance as one "word" (no ▁ piece boundaries). Treat it like Chinese: one
+            // timed unit per character. This gives sentence-end freezing inside long
+            // monologues (lower partial latency) and character-level timings.
+            if code.split(['-', '_']).next() == Some("ja") {
+                if l.units == Units::Word {
+                    l.units = Units::Char;
+                }
+                // The Japanese file carries no writing rules: without them its full-width
+                // marks never count as sentence ends, so the open sentence is never frozen
+                // mid-monologue (commits waited for a 20 s forced cut).
+                if l.ends.is_empty() {
+                    l.ends = "。！？".into();
+                }
+                if l.full_stop == '.' {
+                    l.full_stop = '。';
+                }
+                if l.trim.is_empty() {
+                    l.trim = "、".into();
+                }
+            }
             Ok(l)
         })
         .collect()

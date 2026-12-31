@@ -7,6 +7,7 @@ import {
   Download,
   ExternalLink,
   FolderOpen,
+  Gauge,
   HardDrive,
   Info,
   Keyboard,
@@ -18,9 +19,11 @@ import {
   Radio,
   RefreshCw,
   RotateCcw,
+  Sparkles,
   Sun,
   Trash2,
   Type,
+  Zap,
 } from "lucide-react";
 import { listen } from "@tauri-apps/api/event";
 import { useApp } from "../state/AppContext";
@@ -735,6 +738,33 @@ export function SettingsPage() {
             </div>
             <div className="settings-section-body">
               <div className="field">
+                <span className="field-label">{t("settings.translation.profile")}</span>
+                <div className="choice-cards">
+                  {(
+                    [
+                      { value: "fast", label: t("settings.translation.profile.fast"), hint: t("settings.translation.profile.fastHint"), icon: <Zap size={13} /> },
+                      { value: "balanced", label: t("settings.translation.profile.balanced"), hint: t("settings.translation.profile.balancedHint"), icon: <Gauge size={13} /> },
+                      { value: "quality", label: t("settings.translation.profile.quality"), hint: t("settings.translation.profile.qualityHint"), icon: <Sparkles size={13} /> },
+                    ] as const
+                  ).map((p) => (
+                    <button
+                      key={p.value}
+                      type="button"
+                      className={`choice-card${settings.translation.profile === p.value ? " is-active" : ""}`}
+                      onClick={() =>
+                        mutate((prev) => ({ ...prev, translation: { ...prev.translation, profile: p.value as "fast" | "balanced" | "quality" } }))
+                      }
+                    >
+                      <span className="choice-title">
+                        {settings.translation.profile === p.value ? <Check size={13} /> : p.icon}
+                        {p.label}
+                      </span>
+                      <span className="choice-hint">{p.hint}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <div className="field" style={{ marginTop: 16 }}>
                 <span className="field-label">{t("settings.translation.device")}</span>
                 <div className="choice-cards">
                   {(
