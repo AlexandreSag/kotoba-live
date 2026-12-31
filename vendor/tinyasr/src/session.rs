@@ -78,11 +78,7 @@ fn cap_samples(units: Units) -> i64 {
             }
         }
     }
-    if units == Units::Char {
-        10 * SR
-    } else {
-        CAP
-    }
+    if units == Units::Char { 10 * SR } else { CAP }
 }
 /// Silence after the audio of a full pass (the model writes the last word only once it has heard some).
 pub(crate) const TAIL: usize = 12800;
