@@ -1046,7 +1046,7 @@ export function SettingsPage() {
                 </div>
                 <div className="about-cell">
                   <div className="info-cell-label">{t("settings.about.translation")}</div>
-                  <div className="info-cell-value">ONNX Runtime {info.translation.runtime}</div>
+                  <div className="info-cell-value">{info.translation.runtime}</div>
                 </div>
                 <div className="about-cell" style={{ gridColumn: "1 / -1" }}>
                   <div className="info-cell-label">{t("settings.about.ffmpeg")}</div>
