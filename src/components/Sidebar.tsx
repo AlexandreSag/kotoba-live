@@ -97,7 +97,7 @@ export function Sidebar() {
       </div>
 
       <div className="sidebar-foot">
-        <span>v{info.version || "0.2.0"}</span>
+        <span>v{info.version || "0.2.1"}</span>
         <span>{info.arch}</span>
       </div>
     </aside>

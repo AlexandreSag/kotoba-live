@@ -1,7 +1,7 @@
 {
   "name": "kotoba-live",
   "private": true,
-  "version": "0.2.0",
+  "version": "0.2.1",
   "type": "module",
   "description": "Kotoba Live — transcription, traduction et sous-titrage automatique, 100 % en local.",
   "scripts": {

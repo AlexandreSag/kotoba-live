@@ -134,20 +134,20 @@ All four global shortcuts can be re-recorded in Settings → Shortcuts.
 **Linux (built and verified here)** — a Debian package is produced by the release build:
 
 ```bash
-sudo apt install ./artifacts/Kotoba.Live_0.2.0_amd64.deb
+sudo apt install ./artifacts/Kotoba.Live_0.2.1_amd64.deb
 kotoba-live
 ```
 
 The package installs the app, the `kotoba-live` binary and bundled `ffmpeg` / `ffprobe`
 sidecars (≈68 MiB download, ≈186 MB installed) and declares its runtime dependencies
 (WebKitGTK 4.1, GTK 3, PulseAudio/ALSA libraries, GStreamer codecs for video playback).
-A self-contained `Kotoba.Live_0.2.0_amd64.AppImage` (≈136 MiB) is produced by the same
-build. Both are attached to the public release `v0.2.0` together with the update
+A self-contained `Kotoba.Live_0.2.1_amd64.AppImage` (≈136 MiB) is produced by the same
+build. Both are attached to the public release `v0.2.1` together with the update
 signatures and `latest.json`.
 
-**Windows** — the NSIS installer `Kotoba.Live_0.2.0_x64-setup.exe` (≈340 MiB) is built by
+**Windows** — the NSIS installer `Kotoba.Live_0.2.1_x64-setup.exe` (≈340 MiB) is built by
 the release workflow (`.github/workflows/release.yml`, `platform=windows`) and attached to
-the public GitHub release `v0.2.0` (a copy is kept in `artifacts/`). It installs per-user
+the public GitHub release `v0.2.1` (a copy is kept in `artifacts/`). It installs per-user
 with French, English and Japanese installer languages and bundles `kotoba-live.exe`,
 `ffmpeg.exe`, `ffprobe.exe`, `DirectML.dll` (imported by the statically linked ONNX
 Runtime) and the offline WebView2 runtime installer, so setup works without a network
@@ -371,7 +371,7 @@ The vendored `vendor/tinyasr` crate is TinyASR pinned at
 | Platform | Build | Runtime validation |
 | --- | --- | --- |
 | **Linux x64** | Release binary + `.deb` + signed `.AppImage` built and bundled here | Full GUI end-to-end under Xvfb: live pipeline via real CPAL/PulseAudio capture on virtual devices (system-audio monitor and virtual microphone, no test feeder) and via the deterministic feeder, bilingual overlay, video import, editor playback, export, burn-in, history, model download/removal, settings, fr/en/ja, light/dark, Updates section; CUDA translation measured on the host RTX 3060 |
-| **Windows x64** | NSIS installer built by the release workflow (`platform=windows`): `Kotoba.Live_0.2.0_x64-setup.exe` (≈340 MiB) with `--features gpu-directml`, signed updater artifacts and `latest.json` attached to the public release `v0.2.0`; a copy is kept in `artifacts/` | Not executed on a real Windows machine here. Payload verified offline: x86-64 GUI-subsystem `kotoba-live.exe`, bundled `DirectML.dll` matching the executable's `directml.dll` import, `ffmpeg.exe`, `ffprobe.exe` and the offline WebView2 installer. DirectML execution and the NSIS in-app update were not run on Windows hardware |
+| **Windows x64** | NSIS installer built by the release workflow (`platform=windows`): `Kotoba.Live_0.2.1_x64-setup.exe` (≈340 MiB) with `--features gpu-directml`, signed updater artifacts and `latest.json` attached to the public release `v0.2.1`; a copy is kept in `artifacts/` | Not executed on a real Windows machine here. Payload verified offline: x86-64 GUI-subsystem `kotoba-live.exe`, bundled `DirectML.dll` matching the executable's `directml.dll` import, `ffmpeg.exe`, `ffprobe.exe` and the offline WebView2 installer. DirectML execution and the NSIS in-app update were not run on Windows hardware |
 | **macOS (arm64 / x64)** | `.app`/`.dmg` config, CoreAudio loopback path included; release workflow builds both architectures | Not built or run in this Linux environment |
 
 Notes on validation limits:
