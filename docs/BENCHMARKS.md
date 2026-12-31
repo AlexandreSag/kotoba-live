@@ -180,19 +180,19 @@ pack adds the model working set shown above (M2M100 is the heavy one).
 
 | Artifact                                        | Size       |
 | ----------------------------------------------- | ---------: |
-| `Kotoba.Live_0.2.2_amd64.deb` (Linux installer) | ≈68 MiB (71 MB) |
-| `Kotoba.Live_0.2.2_amd64.AppImage` (Linux portable) | ≈136 MiB (142 MB) |
+| `Kotoba.Live_0.2.3_amd64.deb` (Linux installer) | ≈68 MiB (71 MB) |
+| `Kotoba.Live_0.2.3_amd64.AppImage` (Linux portable) | ≈136 MiB (142 MB) |
 | Installed size (`Installed-Size`, deb)          | ≈186 MB    |
 | Bundled `ffmpeg` sidecar (Linux / Windows)      | ≈80 / 83 MB |
 | Bundled `ffprobe` sidecar (Linux / Windows)     | ≈64 / 63 MB |
 | `kotoba-live` executable (Linux / Windows)      | ≈46 / 45 MB |
-| `Kotoba.Live_0.2.2_x64-setup.exe` (Windows installer) | ≈340 MiB (357 MB) |
-| Windows payload (`kotoba-live.exe` / `ffmpeg.exe` / `ffprobe.exe` / `DirectML.dll`) | 45 / 83 / 63 / 18.5 MB, plus a 295 MB embedded WebView2 offline installer |
+| `Kotoba.Live_0.2.3_x64-setup.exe` (Windows installer) | ≈340 MiB (357 MB) |
+| Windows payload (`kotoba-live.exe` / `ffmpeg.exe` / `ffprobe.exe` / `DirectML.dll` / VC++ runtime DLLs) | 45 / 83 / 63 / 18.5 / 1.2 MB, plus a 295 MB embedded WebView2 offline installer |
 
 Updater signatures (`.sig`) and `latest.json` are a few hundred bytes each and are
 published next to the installers on GitHub Releases. The sizes above are those of the
-published `0.2.2` artifacts (Linux and Windows; `0.2.0` and `0.2.1` were within 1% of
-these figures, the Linux AppImage being byte-for-byte the same size as 0.2.1).
+published `0.2.3` artifacts (Linux and Windows; `0.2.0`–`0.2.2` were within 1% of these
+figures).
 No models are embedded: the installer ships the app, engine and FFmpeg sidecars only.
 Model packs are downloaded on demand (see [MODELS.md](MODELS.md)); a typical bilingual
 setup is 300–600 MB.

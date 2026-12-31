@@ -64,8 +64,8 @@ React/TypeScript interface.
 | `state.rs` | Shared `AppState`: settings, model store, history, translator, download/job registries, live snapshot |
 | `commands.rs` | 33 `#[tauri::command]` endpoints consumed by the UI (bootstrap, settings, models, history, media, live, overlay, CLI helpers) |
 | `updater.rs` | Signed in-app updates through `tauri-plugin-updater`: `update_check`, `update_install`, `update://progress`, live-session flush before install |
-| `capture.rs` | CPAL capture: microphone, native loopback (WASAPI / CoreAudio / PulseAudio monitor), test feeder |
-| `live.rs` | Real-time worker: capture → LID → TinyASR stream → translation thread → snapshot events |
+| `capture.rs` | CPAL capture: microphone, native loopback (WASAPI / CoreAudio / PulseAudio monitor), test feeder; transient `Xrun` / `DeviceChanged` errors are ignored so loopback sessions survive playback start/stop/seek |
+| `live.rs` | Real-time worker: capture → LID → TinyASR stream → translation thread → snapshot events; auto-detect fails with `no_asr_model:<code>` when the speech language has no installed pack |
 | `jobs.rs` | Blocking file jobs (transcribe + translate, burn-in) with progress events and cancellation |
 | `windows.rs` | Overlay window show/hide, click-through, positioning, state events |
 | `shortcuts.rs` | Global shortcuts via `tauri-plugin-global-shortcut` |
@@ -250,9 +250,25 @@ dependencies are compiled and the NSIS bundler only ships the main binary, sidec
 configured resources. The `beforeBuildCommand` / `beforeDevCommand` hook
 (`scripts/tauri-before.mjs`) therefore compiles `kotoba-core` first on Windows, stages
 `DirectML.dll` in `src-tauri/resources/` (git-ignored) and
-`src-tauri/tauri.windows.conf.json` maps it to the installer root. Release executables use
-the Windows GUI subsystem, NSIS installs per-user with an embedded offline WebView2
-installer and the release workflow selects platforms through a `workflow_dispatch` input.
+`src-tauri/tauri.windows.conf.json` maps it to the installer root.
+
+The same hook locates the Visual Studio redistributable directory (`VCToolsRedistDir`,
+`vswhere.exe`, or the default 2022 install roots, taking the newest
+`VC\Redist\MSVC\<version>\x64\Microsoft.VC143.CRT`) and stages the four Visual C++
+runtime DLLs (`msvcp140.dll`, `msvcp140_1.dll`, `vcruntime140.dll`, `vcruntime140_1.dll`)
+in `src-tauri/resources/`, mapped to the installer root as well. `kotoba-live.exe` imports
+them through its C++ dependencies (the statically linked ONNX Runtime) and clean Windows
+installations ship none of them — without this the exe fails at load time with
+« MSVCP140_1.dll was not found ». Deploying them app-local (Microsoft's supported local
+deployment) avoids any administrator prompt or dependency on a VC++ Redistributable being
+installed on the machine.
+
+Release executables use the Windows GUI subsystem, NSIS installs per-user with an
+embedded offline WebView2 installer and the release workflow selects platforms through a
+`workflow_dispatch` input. On Windows a warm WebView2 launch can deliver the first
+`app_bootstrap` IPC before `setup()` calls `app.manage(state)`; `AppContext` retries that
+`state not managed` error automatically for a short window instead of showing the fatal
+screen.
 
 ## Updates
 
@@ -277,6 +293,11 @@ In-app updates use `tauri-plugin-updater` against the public GitHub release feed
   `linux-x86_64` from the AppImage `.sig`, `linux-x86_64-deb` from the `.deb.sig`). The
   Linux release job runs on `ubuntu-24.04` because the ONNX Runtime 1.31 prebuilt needs a
   newer glibc/libstdc++ than `ubuntu-22.04`.
+- Release notes come from `RELEASE_NOTES.md`: the workflow's *Prepare release notes* step
+  checks that its first line names the version being built and passes the file to
+  `tauri-action` as `releaseBody`, so the GitHub release body and the `latest.json`
+  `notes` shown in the update card are the same text. The step is pinned to `shell: bash`
+  because the Windows runner defaults to PowerShell.
 - Error codes surfaced to the UI: `update_unreachable`, `update_signature`,
   `update_failed`, `update_none`, `update_busy`.
 

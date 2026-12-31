@@ -67,9 +67,14 @@
 
 - Capture from a **microphone** or **system audio**. On Linux, PulseAudio/PipeWire monitor
   sources are discovered automatically; on Windows/macOS, CPAL loopback capture is used
-  (WASAPI loopback, CoreAudio process loopback).
+  (WASAPI loopback, CoreAudio process loopback). On Windows, transient WASAPI buffer
+  discontinuities (when playback starts, pauses or seeks) are ignored so the session keeps
+  running; to subtitle a video playing in the browser, pick **System audio** as the source.
 - Automatic language identification (`engine-lid`) or a pinned language, beam width,
-  context/hotword phrases, and automatic Japanese script handling.
+  context/hotword phrases, and automatic Japanese script handling. Automatic detection
+  only picks among the **installed** speech models and the Live page lists them; when the
+  speech is clearly in another language, the session stops with a message naming it and a
+  shortcut to the Models page (for example Japanese with only French/English installed).
 - Streaming partial transcript with live translation of finished segments; input level
   meter; timer and latency diagnostics.
 - **Subtitle overlay**: separate transparent, frameless, always-on-top window positioned
@@ -134,28 +139,31 @@ All four global shortcuts can be re-recorded in Settings → Shortcuts.
 **Linux (built and verified here)** — a Debian package is produced by the release build:
 
 ```bash
-sudo apt install ./artifacts/Kotoba.Live_0.2.2_amd64.deb
+sudo apt install ./artifacts/Kotoba.Live_0.2.3_amd64.deb
 kotoba-live
 ```
 
 The package installs the app, the `kotoba-live` binary and bundled `ffmpeg` / `ffprobe`
 sidecars (≈68 MiB download, ≈186 MB installed) and declares its runtime dependencies
 (WebKitGTK 4.1, GTK 3, PulseAudio/ALSA libraries, GStreamer codecs for video playback).
-A self-contained `Kotoba.Live_0.2.2_amd64.AppImage` (≈136 MiB) is produced by the same
-build. Both are attached to the public release `v0.2.2` together with the update
+A self-contained `Kotoba.Live_0.2.3_amd64.AppImage` (≈136 MiB) is produced by the same
+build. Both are attached to the public release `v0.2.3` together with the update
 signatures and `latest.json`.
 
-**Windows** — the NSIS installer `Kotoba.Live_0.2.2_x64-setup.exe` (≈340 MiB) is built by
+**Windows** — the NSIS installer `Kotoba.Live_0.2.3_x64-setup.exe` (≈340 MiB) is built by
 the release workflow (`.github/workflows/release.yml`, `platform=windows`) and attached to
-the public GitHub release `v0.2.2` (a copy is kept in `artifacts/`). It installs per-user
+the public GitHub release `v0.2.3` (a copy is kept in `artifacts/`). It installs per-user
 with French, English and Japanese installer languages and bundles `kotoba-live.exe`,
 `ffmpeg.exe`, `ffprobe.exe`, `DirectML.dll` (imported by the statically linked ONNX
-Runtime) and the offline WebView2 runtime installer, so setup works without a network
-connection. It is compiled with the `gpu-directml` feature, so translation uses DirectML
-when a compatible GPU is present and falls back to the CPU automatically. The setup
-program embeds the Fuji Caption icon (`bundle.windows.nsis.installerIcon`), the uninstaller
-is pointed at the same icon (`uninstallerIcon`), and the installed `kotoba-live.exe` embeds
-it as well. See [Platform status](#platform-status).
+Runtime), the Microsoft Visual C++ runtime DLLs (`msvcp140.dll`, `msvcp140_1.dll`,
+`vcruntime140.dll`, `vcruntime140_1.dll`) right next to the executable, and the offline
+WebView2 runtime installer. Setup therefore works without a network connection and without
+a pre-installed Visual C++ Redistributable. It is compiled with the `gpu-directml` feature,
+so translation uses DirectML when a compatible GPU is present and falls back to the CPU
+automatically. The setup program embeds the Fuji Caption icon
+(`bundle.windows.nsis.installerIcon`), the uninstaller is pointed at the same icon
+(`uninstallerIcon`), and the installed `kotoba-live.exe` embeds it as well. See
+[Platform status](#platform-status).
 
 **macOS** — the `.app`/`.dmg` bundles for Apple Silicon and Intel are configured in
 `src-tauri/tauri.conf.json` and built by the same workflow (`platform=macos` or a `v*`
@@ -211,17 +219,33 @@ Kotoba Live publishes signed releases on the public GitHub repository
   issued for a different version) and installs it: passive NSIS installer on Windows,
   `.deb` or AppImage on Linux, `.app` archive on macOS — then restarts the app.
 
-Published releases: **v0.2.2** (current — Fuji Caption logo on the app, packages and the
-Windows installer/uninstaller), **v0.2.1** (first release with the unified Fuji Caption
-branding; its Windows setup still used Tauri's default installer icon) and **v0.2.0**
-(first release with signed in-app updates; previous icon). The update path was exercised
-for real on Linux twice: the published `v0.2.0` AppImage detected `0.2.1`, downloaded the
-142 MB AppImage, verified its minisign signature, replaced itself (resulting SHA-256
-identical to the published `0.2.1` asset) and exited to restart; the resulting `0.2.1`
-build then detected `0.2.2`, installed it the same way (SHA-256 identical to the published
-`0.2.2` asset) and, once relaunched, the app showed *Version actuelle : 0.2.2* with
-« Vous utilisez la dernière version de Kotoba Live. ». A mismatched signature is rejected
-and leaves the installed binary untouched.
+Published releases: **v0.2.3** (current — Windows launches on a clean installation thanks
+to bundled Visual C++ runtime DLLs, WASAPI loopback survives playback discontinuities,
+automatic detection names speech languages whose model is missing, the Live page lists
+the installed detection languages, bootstrap retries while app state registers),
+**v0.2.2** (Fuji Caption logo on the app, packages and the Windows
+installer/uninstaller), **v0.2.1** (first release with the unified Fuji Caption branding;
+its Windows setup still used Tauri's default installer icon) and **v0.2.0** (first release
+with signed in-app updates; previous icon).
+
+The update path was exercised for real on Linux twice: the published `v0.2.0` AppImage
+detected `0.2.1`, downloaded the 142 MB AppImage, verified its minisign signature, replaced
+itself (resulting SHA-256 identical to the published `0.2.1` asset) and exited to restart;
+the resulting `0.2.1` build then detected `0.2.2`, installed it the same way (SHA-256
+identical to the published `0.2.2` asset) and, once relaunched, the app showed *Version
+actuelle : 0.2.2* with « Vous utilisez la dernière version de Kotoba Live. ». A mismatched
+signature is rejected and leaves the installed binary untouched.
+
+On Windows the whole flow was exercised inside a QEMU/KVM Windows 11 24H2 VM with no
+Visual C++ runtime installed: the `0.2.2` app (its missing VC DLLs placed next to the
+executable by hand) detected `0.2.3`, showed the `RELEASE_NOTES.md` text in the update
+card, downloaded the signed 356 MB installer, verified its signature, ran the passive NSIS
+installer (which replaces the executable and installs the bundled VC DLLs) and relaunched
+as `0.2.3` (*Version actuelle : 0.2.3*, *Kotoba Live 0.2.3*). A clean silent install of
+the published `0.2.3` installer on the same VM, still without any VC runtime in
+`System32`, launched straight into live Japanese → French system-audio transcription with
+the bilingual overlay. The `docs/screenshots/updates.png` screenshot above was refreshed
+from the published `0.2.3` AppImage.
 
 ### Publishing a new version
 
@@ -234,12 +258,17 @@ and leaves the installed binary untouched.
    as the `latest.json` notes displayed in the app's update card (Settings → Mises à jour).
    The Release workflow fails before building if the first line does not contain the
    version being built, so notes can never silently fall back to the generic template.
+   That step is a POSIX `sh` script pinned to `shell: bash`, because the Windows runner's
+   default shell is PowerShell.
 3. Commit and push to `main`, then run the Release workflow (`platform=windows`, then
    `platform=linux`; `all` also builds macOS). Each job signs its installer with the
    `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` repository secrets and
    creates or merges `latest.json` on the draft release `vX.Y.Z`.
-4. Publish the draft release (`gh release edit vX.Y.Z --draft=false --latest`, or the GitHub
-   UI). Installed apps pick it up on their next check.
+4. Before publishing, optionally run the Windows walkthrough in a local Windows VM
+   (silent install of the draft installer, live system-audio transcription, in-app update
+   from the previous release), then publish the draft release
+   (`gh release edit vX.Y.Z --draft=false --latest`, or the GitHub UI). Installed apps
+   pick it up on their next check.
 
 The minisign key pair was generated with `npx tauri signer generate`; the public key lives
 in `src-tauri/tauri.conf.json`. Keep the private key (on the machine that produced the
@@ -391,18 +420,21 @@ The vendored `vendor/tinyasr` crate is TinyASR pinned at
 
 | Platform | Build | Runtime validation |
 | --- | --- | --- |
-| **Linux x64** | Release binary + `.deb` + signed `.AppImage` built and bundled here | Full GUI end-to-end under Xvfb: live pipeline via real CPAL/PulseAudio capture on virtual devices (system-audio monitor and virtual microphone, no test feeder) and via the deterministic feeder, bilingual overlay, video import, editor playback, export, burn-in, history, model download/removal, settings, fr/en/ja, light/dark, Updates section, real in-app self-updates from published `v0.2.0` to `v0.2.1` and `v0.2.1` to `v0.2.2`; CUDA translation measured on the host RTX 3060. The published `0.2.2` `.deb` icons match the Fuji Caption source; the updated AppImage launches headless with the new title-bar mark and reports version 0.2.2 |
-| **Windows x64** | NSIS installer built by the release workflow (`platform=windows`): `Kotoba.Live_0.2.2_x64-setup.exe` (≈340 MiB) with `--features gpu-directml`, signed updater artifacts and `latest.json` attached to the public release `v0.2.2`; a copy is kept in `artifacts/` | Not executed on a real Windows machine here. Payload verified offline: x86-64 GUI-subsystem `kotoba-live.exe`, bundled `DirectML.dll` matching the executable's `directml.dll` import, `ffmpeg.exe`, `ffprobe.exe` and the offline WebView2 installer. Icon resources inspected offline: the `0.2.2` `setup.exe` and the bundled `kotoba-live.exe` both embed the six Fuji Caption sizes byte-identical to `src-tauri/icons/icon.ico` (16–256 px). DirectML execution, Windows Explorer icon rendering, installation and the NSIS in-app update were not run on Windows hardware |
+| **Linux x64** | Release binary + `.deb` + signed `.AppImage` built and bundled here | Full GUI end-to-end under Xvfb: live pipeline via real CPAL/PulseAudio capture on virtual devices (system-audio monitor and virtual microphone, no test feeder) and via the deterministic feeder, bilingual overlay, video import, editor playback, export, burn-in, history, model download/removal, settings, fr/en/ja, light/dark, Updates section, real in-app self-updates from published `v0.2.0` to `v0.2.1` and `v0.2.1` to `v0.2.2`; CUDA translation measured on the host RTX 3060. The published `0.2.3` AppImage launches headless, reports version 0.2.3 and reaches the « Vous utilisez la dernière version de Kotoba Live. » state against the public feed |
+| **Windows x64** | NSIS installer built by the release workflow (`platform=windows`): `Kotoba.Live_0.2.3_x64-setup.exe` (≈340 MiB) with `--features gpu-directml`, signed updater artifacts and `latest.json` attached to the public release `v0.2.3`; a copy is kept in `artifacts/` | Executed in a local QEMU/KVM VM running Windows 11 Enterprise Evaluation 24H2 (virtual Intel HDA audio, 1440×900, no Visual C++ runtime installed): the original `0.2.2` failed to start with « MSVCP140_1.dll was not found »; `0.2.3` installs silently per-user and launches directly (bundled VC DLLs byte-identical to the official redistributable), shows the Fuji Caption shortcut/taskbar icon, and transcribes + translates Japanese speech played through the VM's system output via WASAPI loopback (0.2.2 aborted on the first buffer discontinuity; 0.2.3 streams Japanese → French with the bilingual overlay). Automatic detection without the Japanese pack shows « No speech recognition model is installed for “Japanese” »; with it installed, detection picks `ja`. The in-app update `0.2.2` → `0.2.3` downloaded, verified its signature, installed through passive NSIS and relaunched as `0.2.3`; uninstall and clean reinstall verified. DirectML GPU translation, physical audio hardware/Bluetooth and exclusive-mode devices were not exercised in the VM |
 | **macOS (arm64 / x64)** | `.app`/`.dmg` config, CoreAudio loopback path included; release workflow builds both architectures | Not built or run in this Linux environment |
 
 Notes on validation limits:
 
 - The headless container has no physical microphone or sound card, so hardware capture
-  devices were not exercised. The real CPAL/PulseAudio capture path was validated **without
-  the test feeder** against virtual PulseAudio devices: a null-sink monitor for system audio
-  and a pipe source as microphone, streaming a real clip into the live pipeline
-  (transcription, translation, bilingual overlay). The Windows WASAPI loopback and macOS
-  CoreAudio loopback paths remain unexercised on hardware.
+  devices were not exercised there. The real CPAL/PulseAudio capture path was validated
+  **without the test feeder** against virtual PulseAudio devices: a null-sink monitor for
+  system audio and a pipe source as microphone, streaming a real clip into the live
+  pipeline (transcription, translation, bilingual overlay). The Windows WASAPI loopback
+  path was validated in the Windows 11 QEMU/KVM VM against its virtual Intel HDA endpoint
+  (system audio played by a separate process while the app captured loopback), not on
+  physical Windows hardware; Bluetooth, exclusive-mode endpoints and real browsers were
+  not exercised. The macOS CoreAudio loopback path remains unexercised.
 - The Linux package was installed with `dpkg`/dependency checks and launched from the
   installed binary; third-party video encoders (NVENC, QSV, AMF, VideoToolbox) depend on the
   host hardware/drivers and were not available here (x264 burn-in was verified; the bundled
@@ -410,16 +442,19 @@ Notes on validation limits:
   with the CUDA provider on the host RTX 3060; the DirectML provider is compiled into the
   Windows installer (and supports the quantised ops per ONNX Runtime's kernel table) but was
   not measured on Windows hardware.
-- The Windows installer was produced by the release workflow and its contents were checked
-  with 7-Zip and PE inspection (subsystem, imported DLLs, sidecars), but it was not launched
-  on Windows in this environment. The updater feed (`latest.json`), signatures, the
-  in-app update check and two real self-updates (published `v0.2.0` AppImage → `v0.2.1`,
-  then → `v0.2.2`) were verified on Linux; the Windows NSIS self-update path could not be
-  executed here. The Windows `0.2.2` `setup.exe` and its bundled `kotoba-live.exe` embed
-  the Fuji Caption icon; their PE icon resources were extracted and matched byte-for-byte
-  against `src-tauri/icons/icon.ico` (six sizes), though they were not rendered by Windows
-  Explorer here. The uninstaller icon is configured to the same file (`uninstallerIcon`)
-  and is only generated during installation on Windows.
+- The Windows installer is produced by the release workflow and was launched on Windows
+  in the QEMU/KVM VM (silent install, first-run UI, live system audio, in-app update,
+  uninstall, clean reinstall — see above). Its contents were also checked with 7-Zip and
+  PE inspection (subsystem, imported DLLs, sidecars). The updater feed (`latest.json`),
+  signatures, the in-app update check, two real self-updates on Linux (published `v0.2.0`
+  AppImage → `v0.2.1`, then → `v0.2.2`) and one on Windows (`0.2.2` → `0.2.3`) were
+  verified. The Windows `0.2.3` `setup.exe` and its bundled `kotoba-live.exe` embed the
+  Fuji Caption icon, their PE icon resources match `src-tauri/icons/icon.ico` (six sizes)
+  byte-for-byte and the icon was rendered by Windows Explorer / the taskbar in the VM.
+  The uninstaller icon is configured to the same file (`uninstallerIcon`) and is only
+  generated during installation on Windows. DirectML on a physical Windows GPU was not
+  measured (the VM has no GPU; translation automatically used the CPU, log visibly reports
+  `DIRECTML` as the compiled GPU backend).
 
 ### Headless testing hooks
 
