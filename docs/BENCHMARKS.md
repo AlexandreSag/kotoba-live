@@ -191,8 +191,8 @@ pack adds the model working set shown above (M2M100 is the heavy one).
 
 Updater signatures (`.sig`) and `latest.json` are a few hundred bytes each and are
 published next to the installers on GitHub Releases. The sizes above are those of the
-published `0.2.1` artifacts (Linux and Windows; the earlier `0.2.0` builds were within
-1% of these figures).
+published `0.2.2` artifacts (Linux and Windows; `0.2.0` and `0.2.1` were within 1% of
+these figures, the Linux AppImage being byte-for-byte the same size as 0.2.1).
 No models are embedded: the installer ships the app, engine and FFmpeg sidecars only.
 Model packs are downloaded on demand (see [MODELS.md](MODELS.md)); a typical bilingual
 setup is 300–600 MB.

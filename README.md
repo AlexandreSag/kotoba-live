@@ -152,8 +152,10 @@ with French, English and Japanese installer languages and bundles `kotoba-live.e
 `ffmpeg.exe`, `ffprobe.exe`, `DirectML.dll` (imported by the statically linked ONNX
 Runtime) and the offline WebView2 runtime installer, so setup works without a network
 connection. It is compiled with the `gpu-directml` feature, so translation uses DirectML
-when a compatible GPU is present and falls back to the CPU automatically. See
-[Platform status](#platform-status).
+when a compatible GPU is present and falls back to the CPU automatically. The setup
+program embeds the Fuji Caption icon (`bundle.windows.nsis.installerIcon`), the uninstaller
+is pointed at the same icon (`uninstallerIcon`), and the installed `kotoba-live.exe` embeds
+it as well. See [Platform status](#platform-status).
 
 **macOS** — the `.app`/`.dmg` bundles for Apple Silicon and Intel are configured in
 `src-tauri/tauri.conf.json` and built by the same workflow (`platform=macos` or a `v*`
@@ -209,13 +211,17 @@ Kotoba Live publishes signed releases on the public GitHub repository
   issued for a different version) and installs it: passive NSIS installer on Windows,
   `.deb` or AppImage on Linux, `.app` archive on macOS — then restarts the app.
 
-Published releases: **v0.2.1** (current — unified Fuji Caption branding on every surface)
-and **v0.2.0** (first release with signed in-app updates; its Linux installer still carries
-the previous icon). The update path was exercised for real on Linux: the published `v0.2.0`
-AppImage detected `0.2.1` from the public feed, downloaded the 142 MB AppImage, verified its
-minisign signature, replaced itself (resulting SHA-256 identical to the published `0.2.1`
-asset) and exited to restart; the updated build then reported *Version actuelle : 0.2.1*.
-A mismatched signature is rejected and leaves the installed binary untouched.
+Published releases: **v0.2.2** (current — Fuji Caption logo on the app, packages and the
+Windows installer/uninstaller), **v0.2.1** (first release with the unified Fuji Caption
+branding; its Windows setup still used Tauri's default installer icon) and **v0.2.0**
+(first release with signed in-app updates; previous icon). The update path was exercised
+for real on Linux twice: the published `v0.2.0` AppImage detected `0.2.1`, downloaded the
+142 MB AppImage, verified its minisign signature, replaced itself (resulting SHA-256
+identical to the published `0.2.1` asset) and exited to restart; the resulting `0.2.1`
+build then detected `0.2.2`, installed it the same way (SHA-256 identical to the published
+`0.2.2` asset) and, once relaunched, the app showed *Version actuelle : 0.2.2* with
+« Vous utilisez la dernière version de Kotoba Live. ». A mismatched signature is rejected
+and leaves the installed binary untouched.
 
 ### Publishing a new version
 
@@ -378,8 +384,8 @@ The vendored `vendor/tinyasr` crate is TinyASR pinned at
 
 | Platform | Build | Runtime validation |
 | --- | --- | --- |
-| **Linux x64** | Release binary + `.deb` + signed `.AppImage` built and bundled here | Full GUI end-to-end under Xvfb: live pipeline via real CPAL/PulseAudio capture on virtual devices (system-audio monitor and virtual microphone, no test feeder) and via the deterministic feeder, bilingual overlay, video import, editor playback, export, burn-in, history, model download/removal, settings, fr/en/ja, light/dark, Updates section, real in-app self-update from published `v0.2.0` to `v0.2.1`; CUDA translation measured on the host RTX 3060. The published `0.2.1` `.deb` icons match the Fuji Caption source; its AppImage launches headless with the new title-bar mark |
-| **Windows x64** | NSIS installer built by the release workflow (`platform=windows`): `Kotoba.Live_0.2.2_x64-setup.exe` (≈340 MiB) with `--features gpu-directml`, signed updater artifacts and `latest.json` attached to the public release `v0.2.2`; a copy is kept in `artifacts/` | Not executed on a real Windows machine here. Payload verified offline: x86-64 GUI-subsystem `kotoba-live.exe`, bundled `DirectML.dll` matching the executable's `directml.dll` import, `ffmpeg.exe`, `ffprobe.exe` and the offline WebView2 installer. DirectML execution and the NSIS in-app update were not run on Windows hardware |
+| **Linux x64** | Release binary + `.deb` + signed `.AppImage` built and bundled here | Full GUI end-to-end under Xvfb: live pipeline via real CPAL/PulseAudio capture on virtual devices (system-audio monitor and virtual microphone, no test feeder) and via the deterministic feeder, bilingual overlay, video import, editor playback, export, burn-in, history, model download/removal, settings, fr/en/ja, light/dark, Updates section, real in-app self-updates from published `v0.2.0` to `v0.2.1` and `v0.2.1` to `v0.2.2`; CUDA translation measured on the host RTX 3060. The published `0.2.2` `.deb` icons match the Fuji Caption source; the updated AppImage launches headless with the new title-bar mark and reports version 0.2.2 |
+| **Windows x64** | NSIS installer built by the release workflow (`platform=windows`): `Kotoba.Live_0.2.2_x64-setup.exe` (≈340 MiB) with `--features gpu-directml`, signed updater artifacts and `latest.json` attached to the public release `v0.2.2`; a copy is kept in `artifacts/` | Not executed on a real Windows machine here. Payload verified offline: x86-64 GUI-subsystem `kotoba-live.exe`, bundled `DirectML.dll` matching the executable's `directml.dll` import, `ffmpeg.exe`, `ffprobe.exe` and the offline WebView2 installer. Icon resources inspected offline: the `0.2.2` `setup.exe` and the bundled `kotoba-live.exe` both embed the six Fuji Caption sizes byte-identical to `src-tauri/icons/icon.ico` (16–256 px). DirectML execution, Windows Explorer icon rendering, installation and the NSIS in-app update were not run on Windows hardware |
 | **macOS (arm64 / x64)** | `.app`/`.dmg` config, CoreAudio loopback path included; release workflow builds both architectures | Not built or run in this Linux environment |
 
 Notes on validation limits:
@@ -400,10 +406,13 @@ Notes on validation limits:
 - The Windows installer was produced by the release workflow and its contents were checked
   with 7-Zip and PE inspection (subsystem, imported DLLs, sidecars), but it was not launched
   on Windows in this environment. The updater feed (`latest.json`), signatures, the
-  in-app update check and a real self-update from the published `v0.2.0` AppImage to
-  `v0.2.1` were verified on Linux; the Windows NSIS self-update path could not be executed
-  here. The Windows `0.2.1` installer is built from the same `src-tauri/icons/icon.ico`
-  (Fuji Caption), but its embedded icon resource was not inspected on Windows.
+  in-app update check and two real self-updates (published `v0.2.0` AppImage → `v0.2.1`,
+  then → `v0.2.2`) were verified on Linux; the Windows NSIS self-update path could not be
+  executed here. The Windows `0.2.2` `setup.exe` and its bundled `kotoba-live.exe` embed
+  the Fuji Caption icon; their PE icon resources were extracted and matched byte-for-byte
+  against `src-tauri/icons/icon.ico` (six sizes), though they were not rendered by Windows
+  Explorer here. The uninstaller icon is configured to the same file (`uninstallerIcon`)
+  and is only generated during installation on Windows.
 
 ### Headless testing hooks
 

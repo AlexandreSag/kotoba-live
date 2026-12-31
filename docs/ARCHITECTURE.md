@@ -91,7 +91,8 @@ with two overlapping bilingual caption cards (`src/assets/brand/`).
 
 - `original` carries the 日本語 / English lettering. It is the app and installer icon
   (`assets/icon.svg`, regenerated into `src-tauri/icons/` with
-  `npx tauri icon assets/icon.svg`), the README hero and the 72 px splash tile.
+  `npx tauri icon assets/icon.svg`; the Windows NSIS `installerIcon` / `uninstallerIcon`
+  also point at `icons/icon.ico`), the README hero and the 72 px splash tile.
 - `minimal` replaces the lettering with rounded caption bars for small sizes: the 24 px
   title-bar mark and the browser favicon (`public/favicon.svg`).
 - Both ship as light (cream tile) and dark (navy tile) artwork. `BrandMark`
