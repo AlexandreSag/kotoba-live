@@ -173,6 +173,18 @@ export function LivePage() {
 
   const installedIds = useMemo(() => new Set(models.filter((m) => m.installed).map((m) => m.pack.id)), [models]);
   const missingRequired = requiredPacks.filter((id) => !installedIds.has(id));
+  // Auto-detection can only pick a language whose speech model is installed.
+  const installedAsrLanguages = useMemo(() => {
+    const codes: string[] = [];
+    for (const m of models) {
+      if (!m.installed || m.pack.category !== "asr") continue;
+      for (const code of m.pack.languages) {
+        const base = baseLanguage(code);
+        if (base && !codes.includes(base)) codes.push(base);
+      }
+    }
+    return codes.map((code) => languageName(code, locale, languages));
+  }, [models, locale, languages]);
 
   const updateLive = (patch: Partial<typeof liveSettings>) => {
     updateSettings((prev) => ({ ...prev, live: { ...prev.live, ...patch } }));
@@ -335,6 +347,9 @@ export function LivePage() {
               <Settings2 size={13} style={{ flexShrink: 0, marginTop: 2 }} />
               <span>
                 {t("live.language.autoHint", { seconds: liveSettings.autoDetectSeconds })}
+                {` · ${t("live.language.autoInstalled")} : ${
+                  installedAsrLanguages.length > 0 ? installedAsrLanguages.join(", ") : "—"
+                }`}
                 {` · ${t("live.script.label")} : ${t(`live.script.${style.japaneseScript}`)}`}
               </span>
             </div>
