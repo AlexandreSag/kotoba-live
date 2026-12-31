@@ -180,14 +180,14 @@ pack adds the model working set shown above (M2M100 is the heavy one).
 
 | Artifact                                        | Size       |
 | ----------------------------------------------- | ---------: |
-| `Kotoba Live_0.2.0_amd64.deb` (Linux installer) | ≈160 MiB   |
-| `Kotoba Live_0.2.0_amd64.AppImage` (Linux portable) | ≈231 MiB |
-| Installed size (`Installed-Size`, deb)          | ≈400 MB    |
-| Bundled `ffmpeg` sidecar                        | ≈174 MB    |
-| Bundled `ffprobe` sidecar                       | ≈174 MB    |
-| `kotoba-live` executable                        | ≈44 MB     |
-| `Kotoba.Live_0.2.0_x64-setup.exe` (Windows installer) | ≈340 MiB (356 MB) |
-| Windows payload (`kotoba-live.exe` / `ffmpeg.exe` / `ffprobe.exe` / `DirectML.dll`) | 43 / 83 / 63 / 18.5 MB, plus a 295 MB embedded WebView2 offline installer |
+| `Kotoba.Live_0.2.0_amd64.deb` (Linux installer) | ≈68 MiB (71 MB) |
+| `Kotoba.Live_0.2.0_amd64.AppImage` (Linux portable) | ≈136 MiB (142 MB) |
+| Installed size (`Installed-Size`, deb)          | ≈186 MB    |
+| Bundled `ffmpeg` sidecar (Linux / Windows)      | ≈80 / 83 MB |
+| Bundled `ffprobe` sidecar (Linux / Windows)     | ≈64 / 63 MB |
+| `kotoba-live` executable (Linux / Windows)      | ≈46 / 45 MB |
+| `Kotoba.Live_0.2.0_x64-setup.exe` (Windows installer) | ≈340 MiB (357 MB) |
+| Windows payload (`kotoba-live.exe` / `ffmpeg.exe` / `ffprobe.exe` / `DirectML.dll`) | 45 / 83 / 63 / 18.5 MB, plus a 295 MB embedded WebView2 offline installer |
 
 Updater signatures (`.sig`) and `latest.json` are a few hundred bytes each and are
 published next to the installers on GitHub Releases.

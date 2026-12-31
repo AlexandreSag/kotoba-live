@@ -54,9 +54,9 @@
 | --- | --- |
 | ![Models](docs/screenshots/models.png) | ![Settings](docs/screenshots/settings.png) |
 
-| History |  |
+| History | Signed updates |
 | --- | --- |
-| ![History](docs/screenshots/history.png) |  |
+| ![History](docs/screenshots/history.png) | ![Updates](docs/screenshots/updates.png) |
 
 > Screenshots are captured from the real Linux build running under Xvfb with real models.
 
@@ -133,15 +133,16 @@ All four global shortcuts can be re-recorded in Settings → Shortcuts.
 **Linux (built and verified here)** — a Debian package is produced by the release build:
 
 ```bash
-sudo apt install ./artifacts/kotoba-live_0.2.0_amd64.deb
+sudo apt install ./artifacts/Kotoba.Live_0.2.0_amd64.deb
 kotoba-live
 ```
 
 The package installs the app, the `kotoba-live` binary and bundled `ffmpeg` / `ffprobe`
-sidecars (≈160 MiB download, ≈400 MB installed) and declares its runtime dependencies
+sidecars (≈68 MiB download, ≈186 MB installed) and declares its runtime dependencies
 (WebKitGTK 4.1, GTK 3, PulseAudio/ALSA libraries, GStreamer codecs for video playback).
-A self-contained `Kotoba Live_0.2.0_amd64.AppImage` (≈231 MiB) is produced by the same
-build.
+A self-contained `Kotoba.Live_0.2.0_amd64.AppImage` (≈136 MiB) is produced by the same
+build. Both are attached to the public release `v0.2.0` together with the update
+signatures and `latest.json`.
 
 **Windows** — the NSIS installer `Kotoba.Live_0.2.0_x64-setup.exe` (≈340 MiB) is built by
 the release workflow (`.github/workflows/release.yml`, `platform=windows`) and attached to
@@ -193,7 +194,9 @@ Settings, history and models live in the platform application-data directory for
 ## Updates and releases
 
 Kotoba Live publishes signed releases on the public GitHub repository
-<https://github.com/AlexandreSag/kotoba-live/releases>. Every build from **0.2.0** on:
+<https://github.com/AlexandreSag/kotoba-live/releases> (latest:
+<https://github.com/AlexandreSag/kotoba-live/releases/latest>). Every build from
+**0.2.0** on:
 
 - checks `https://github.com/AlexandreSag/kotoba-live/releases/latest/download/latest.json`
   silently at startup — an available update shows a toast and a dot on the Settings entry,
