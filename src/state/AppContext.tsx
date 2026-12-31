@@ -186,6 +186,7 @@ export function AppProvider({ children, overlayMode = false }: { children: React
   const pendingSaveRef = useRef<AppSettings | null>(null);
   const savingRef = useRef(false);
   const autostartRef = useRef(false);
+  const bootRaceRetriesRef = useRef(0);
   const overlayModeRef = useRef(overlayMode);
   overlayModeRef.current = overlayMode;
 
@@ -252,6 +253,7 @@ export function AppProvider({ children, overlayMode = false }: { children: React
       .bootstrap()
       .then((boot: Bootstrap) => {
         if (cancelled) return;
+        bootRaceRetriesRef.current = 0;
         settingsRef.current = boot.settings;
         setSettingsState(boot.settings);
         setInfo(boot.info);
@@ -276,7 +278,19 @@ export function AppProvider({ children, overlayMode = false }: { children: React
       })
       .catch((err) => {
         if (cancelled) return;
-        setFatal(normalizeError(err));
+        const normalized = normalizeError(err);
+        // Tauri creates the webview before `setup` registers the managed app state; on a
+        // warm WebView2 launch (Windows) the first IPC call can arrive a beat early.
+        // Retry briefly instead of showing the fatal error screen.
+        if (normalized.message.includes("state not managed") && bootRaceRetriesRef.current < 12) {
+          bootRaceRetriesRef.current += 1;
+          window.setTimeout(() => {
+            if (!cancelled) setBootNonce((n) => n + 1);
+          }, 150);
+          return;
+        }
+        bootRaceRetriesRef.current = 0;
+        setFatal(normalized);
       });
     return () => {
       cancelled = true;
