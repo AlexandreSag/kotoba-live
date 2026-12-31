@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "com.kotobalive.app",
   "build": {
-    "beforeDevCommand": "npm run dev",
+    "beforeDevCommand": "node scripts/tauri-before.mjs dev",
     "devUrl": "http://localhost:1420",
-    "beforeBuildCommand": "npm run build",
+    "beforeBuildCommand": "node scripts/tauri-before.mjs build",
     "frontendDist": "../dist"
   },
   "app": {
@@ -74,7 +74,6 @@
       "icons/icon.ico"
     ],
     "externalBin": ["binaries/ffmpeg", "binaries/ffprobe"],
-    "resources": [],
     "macOS": {
       "minimumSystemVersion": "11.0"
     },

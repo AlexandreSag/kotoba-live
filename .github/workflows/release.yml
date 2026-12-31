@@ -4,30 +4,53 @@ on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      platform:
+        description: "Platform(s) to build"
+        type: choice
+        default: all
+        options:
+          - all
+          - windows
+          - linux
+          - macos
 
 permissions:
   contents: write
 
 jobs:
+  prepare:
+    name: Resolve build matrix
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+    steps:
+      - id: matrix
+        env:
+          PLATFORM: ${{ inputs.platform || 'all' }}
+        run: |
+          node -e '
+          const platform = process.env.PLATFORM || "all";
+          const all = [
+            { name: "Linux x64", platform: "ubuntu-22.04", args: "--bundles deb,appimage", group: "linux" },
+            { name: "Windows x64", platform: "windows-latest", args: "--bundles nsis", group: "windows" },
+            { name: "macOS (Apple Silicon)", platform: "macos-14", args: "--bundles app,dmg", group: "macos" },
+            { name: "macOS (Intel)", platform: "macos-13", args: "--bundles app,dmg", group: "macos" }
+          ];
+          const include = platform === "all" ? all : all.filter((entry) => entry.group === platform);
+          if (!include.length) {
+            console.error(`Unknown platform: ${platform}`);
+            process.exit(1);
+          }
+          console.log(`matrix=${JSON.stringify({ include })}`);
+          ' >> "$GITHUB_OUTPUT"
+
   build:
     name: Build ${{ matrix.name }}
+    needs: prepare
     strategy:
       fail-fast: false
-      matrix:
-        include:
-          - name: Linux x64
-            platform: ubuntu-22.04
-            args: --bundles deb,appimage
-          - name: Windows x64
-            platform: windows-latest
-            args: --bundles nsis
-          - name: macOS (Apple Silicon)
-            platform: macos-14
-            args: --bundles app,dmg
-          - name: macOS (Intel)
-            platform: macos-13
-            args: --bundles app,dmg
-
+      matrix: ${{ fromJson(needs.prepare.outputs.matrix) }}
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v4
