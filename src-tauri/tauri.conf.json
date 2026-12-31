@@ -1,1 +1,114 @@
-{}
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Kotoba Live",
+  "version": "0.1.0",
+  "identifier": "com.kotobalive.app",
+  "build": {
+    "beforeDevCommand": "npm run dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "Kotoba Live",
+        "width": 1340,
+        "height": 860,
+        "minWidth": 1080,
+        "minHeight": 720,
+        "center": true,
+        "resizable": true,
+        "decorations": false,
+        "transparent": false,
+        "visible": true,
+        "dragDropEnabled": true,
+        "devtools": false
+      },
+      {
+        "label": "overlay",
+        "title": "Kotoba Live Overlay",
+        "url": "index.html",
+        "width": 1040,
+        "height": 230,
+        "resizable": false,
+        "decorations": false,
+        "transparent": true,
+        "shadow": false,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "visible": false,
+        "focus": true,
+        "closable": false,
+        "minimizable": false,
+        "maximizable": false,
+        "dragDropEnabled": false,
+        "acceptFirstMouse": true,
+        "devtools": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: asset: http://asset.localhost https://asset.localhost; media-src 'self' blob: asset: http://asset.localhost https://asset.localhost; font-src 'self' data:; connect-src 'self' ipc: http://ipc.localhost ws://localhost:1420 http://localhost:1420",
+      "assetProtocol": {
+        "enable": true,
+        "scope": []
+      }
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "Productivity",
+    "shortDescription": "Transcription, traduction et sous-titrage automatiques, 100 % en local.",
+    "longDescription": "Kotoba Live transcrit en temps réel votre microphone et l'audio de votre ordinateur, traduit et affiche des sous-titres bilingues dans un overlay transparent, édite et incruste vos sous-titres. Tous les traitements restent sur votre machine.",
+    "copyright": "Copyright © 2026 Kotoba Live Contributors",
+    "publisher": "Kotoba Live",
+    "homepage": "https://github.com/AlexandreSag/kotoba-live",
+    "license": "MIT",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "externalBin": ["binaries/ffmpeg", "binaries/ffprobe"],
+    "resources": [],
+    "macOS": {
+      "minimumSystemVersion": "11.0"
+    },
+    "windows": {
+      "webviewInstallMode": {
+        "type": "offlineInstaller",
+        "silent": true
+      },
+      "nsis": {
+        "installMode": "currentUser",
+        "languages": ["French", "English", "Japanese"],
+        "displayLanguageSelector": false
+      },
+      "wix": {
+        "language": ["fr-FR", "en-US", "ja-JP"]
+      }
+    },
+    "linux": {
+      "deb": {
+        "depends": [
+          "libayatana-appindicator3-1",
+          "libasound2t64 | libasound2",
+          "libpulse0",
+          "gstreamer1.0-plugins-base",
+          "gstreamer1.0-plugins-good",
+          "gstreamer1.0-plugins-bad",
+          "gstreamer1.0-libav",
+          "gstreamer1.0-pulseaudio"
+        ]
+      },
+      "appimage": {
+        "bundleMediaFramework": false
+      }
+    }
+  },
+  "plugins": {}
+}
