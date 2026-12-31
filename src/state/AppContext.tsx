@@ -46,7 +46,7 @@ const EMPTY_DEVICES: DeviceLists = { microphones: [], system: [] };
 const ROUTES: Route[] = ["live", "import", "editor", "history", "models", "settings"];
 
 const FALLBACK_INFO: AppInfo = {
-  version: "0.2.2",
+  version: "0.2.3",
   os: "linux",
   arch: "x86_64",
   dataDir: "",

@@ -2283,7 +2283,7 @@ dependencies = [
 
 [[package]]
 name = "kotoba-cli"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "kotoba-core",
  "serde",
@@ -2292,7 +2292,7 @@ dependencies = [
 
 [[package]]
 name = "kotoba-core"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "chrono",
  "flate2",
@@ -2314,7 +2314,7 @@ dependencies = [
 
 [[package]]
 name = "kotoba-live"
-version = "0.2.2"
+version = "0.2.3"
 dependencies = [
  "chrono",
  "cpal",
