@@ -262,8 +262,15 @@ signature, installed it and relaunched as `0.3.0`; the release notes and the Fas
 Balanced / High quality profile cards appeared with the DirectML backend. A clean
 uninstall and silent reinstall from the published installer (matching the published
 SHA-256) launched straight into live Japanese → French system-audio transcription with
-bilingual overlay and bilingual transcript. `v0.3.1` builds on that release with the
-CUDA/DirectML thread-cap and NVENC encoder tuning only.
+bilingual overlay and bilingual transcript. The published `v0.3.1` Windows release was then validated the same way: the installed
+`0.3.0` app detected `0.3.1` at startup (toast and Settings dot), displayed the `0.3.1`
+release notes in the update card, downloaded the published 356 MB installer, verified its
+signature and installed it (file version `0.3.1`). Relaunched against the test data
+directory, Settings → Mises à jour reported *Current version: 0.3.1* and *Kotoba Live
+0.3.1* (`windows · x86_64`); Settings → Translation showed the Fast / Balanced / High
+quality profile cards with *Compiled GPU backend: DIRECTML*. A live Japanese → French
+system-audio run on `0.3.1` produced 10 segments (00:39) with bilingual transcript and
+overlay, survived partial translations displayed live and saved the session to history.
 
 ### Publishing a new version
 
