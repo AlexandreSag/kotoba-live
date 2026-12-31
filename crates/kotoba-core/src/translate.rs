@@ -269,13 +269,26 @@ fn resolve_device(requested: &str, gpu_compiled: bool) -> (bool, bool) {
     }
 }
 
+/// ONNX Runtime intra-op threads for a session. On a GPU provider only the
+/// quantized fallback ops (`MatMulInteger` / `DynamicQuantizeLinear` on CUDA) and
+/// graph I/O run on the CPU, so their pool is capped at 4 threads to leave cores
+/// free for the live recogniser instead of oversubscribing next to the ASR threads.
+fn session_intra_threads(threads: usize, device: &str) -> usize {
+    if device == "gpu" {
+        threads.clamp(1, 4)
+    } else {
+        threads.max(1)
+    }
+}
+
 fn build_session(path: &std::path::Path, threads: usize, device: &str) -> Result<Session> {
     let env = shared_env()?;
+    let intra = session_intra_threads(threads, device);
     let mut builder = Session::builder(&env)
         .map_err(|e| translation_err(format!("session builder: {e}")))?
         .with_optimization_level(GraphOptimizationLevel::Level3)
         .map_err(|e| translation_err(format!("optimization level: {e}")))?
-        .with_intra_threads(threads.max(1))
+        .with_intra_threads(intra)
         .map_err(|e| translation_err(format!("threads: {e}")))?
         .with_inter_threads(1)
         .map_err(|e| translation_err(format!("inter threads: {e}")))?;
@@ -1336,6 +1349,15 @@ mod tests {
             "{}",
             caps.runtime
         );
+    }
+
+    #[test]
+    fn gpu_sessions_cap_cpu_fallback_threads() {
+        assert_eq!(session_intra_threads(8, "gpu"), 4);
+        assert_eq!(session_intra_threads(2, "gpu"), 2);
+        assert_eq!(session_intra_threads(0, "gpu"), 1);
+        assert_eq!(session_intra_threads(8, "cpu"), 8);
+        assert_eq!(session_intra_threads(0, "cpu"), 1);
     }
 
     #[test]
