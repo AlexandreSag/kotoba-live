@@ -87,6 +87,8 @@ jobs:
       # were not written for the version being built.
       - name: Prepare release notes
         id: notes
+        # POSIX shell step: the Windows runner's default shell is PowerShell.
+        shell: bash
         run: |
           version=$(node -p "require('./src-tauri/tauri.conf.json').version")
           first_line=$(head -n 1 RELEASE_NOTES.md)
