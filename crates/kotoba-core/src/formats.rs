@@ -241,7 +241,9 @@ pub fn build_ass(transcript: &Transcript, style: &SubtitleStyle, mode: ContentMo
     let primary = ass_color(&style.text_color, 1.0);
     let outline_col = ass_color(&style.outline_color, 1.0);
     let outline = if has_bg {
-        (style.background_padding as f32 * 0.85).max(0.0)
+        // libass draws BorderStyle 3 boxes with a uniform border width: scale the configured
+        // padding so the pill breathes like the transparent overlay.
+        (style.background_padding as f32 * 1.55).max(0.0)
     } else {
         (style.outline_width * scale).max(0.0)
     };

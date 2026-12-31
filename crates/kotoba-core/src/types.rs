@@ -80,17 +80,12 @@ pub fn new_id() -> String {
 }
 
 /// Where a transcript came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum SourceKind {
+    #[default]
     File,
     Live,
-}
-
-impl Default for SourceKind {
-    fn default() -> Self {
-        SourceKind::File
-    }
 }
 
 /// Technical description of an imported media file.
@@ -245,17 +240,12 @@ pub struct HistoryStats {
 }
 
 /// Live capture source.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AudioSourceKind {
+    #[default]
     Microphone,
     System,
-}
-
-impl Default for AudioSourceKind {
-    fn default() -> Self {
-        AudioSourceKind::Microphone
-    }
 }
 
 /// Lifecycle of the live transcription engine.
@@ -307,6 +297,8 @@ pub struct LiveSnapshot {
     pub level: f32,
     pub model_loading: bool,
     pub pending_translations: u32,
+    /// Warning when translation is unavailable or failed during the session.
+    pub translation_error: Option<String>,
     pub rtf: Option<f32>,
     pub latency_ms: Option<u32>,
     pub error: Option<String>,
@@ -333,6 +325,7 @@ impl Default for LiveSnapshot {
             level: 0.0,
             model_loading: false,
             pending_translations: 0,
+            translation_error: None,
             rtf: None,
             latency_ms: None,
             error: None,

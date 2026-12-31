@@ -598,7 +598,7 @@ impl ModelStore {
                             rate_mark = Instant::now();
                             rate_bytes = downloaded;
                             let remaining = total_bytes.saturating_sub(downloaded);
-                            let eta = if bps > 0 { Some(remaining / bps) } else { None };
+                            let eta = remaining.checked_div(bps);
                             on_progress(progress_update(
                                 &pack.id,
                                 downloaded,
@@ -818,6 +818,7 @@ impl ModelStore {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 fn progress_update(
     pack_id: &str,
     downloaded: u64,

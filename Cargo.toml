@@ -7,8 +7,6 @@ exclude = ["vendor/tinyasr"]
 version = "0.1.0"
 edition = "2021"
 license = "MIT"
-authors = ["Kotoba Live Contributors"]
-repository = "https://github.com/AlexandreSag/kotoba-live"
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

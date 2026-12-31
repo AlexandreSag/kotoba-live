@@ -224,8 +224,8 @@ impl Ffmpeg {
             let complete = leftover.len() / 4 * 4;
             if complete > 0 {
                 samples.reserve(complete / 4);
-                for chunk in leftover[..complete].chunks_exact(4) {
-                    let v = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                for chunk in leftover[..complete].as_chunks::<4>().0 {
+                    let v = f32::from_le_bytes(*chunk);
                     samples.push(if v.is_finite() {
                         v.clamp(-1.0, 1.0)
                     } else {
@@ -594,24 +594,22 @@ pub fn parse_probe(path: &Path, root: &Value) -> MediaInfo {
                     }
                 }
             }
-            Some("audio") => {
-                if audio_codec.is_none() {
-                    audio_codec = stream
-                        .get("codec_name")
-                        .and_then(|v| v.as_str())
-                        .map(String::from);
-                    sample_rate = stream
-                        .get("sample_rate")
-                        .and_then(|v| v.as_str())
-                        .and_then(|s| s.parse::<u32>().ok());
-                    channels = stream
-                        .get("channels")
-                        .and_then(|v| v.as_u64())
-                        .map(|v| v as u32);
-                    if duration_s <= 0.0 {
-                        if let Some(d) = stream.get("duration").and_then(parse_duration) {
-                            duration_s = d;
-                        }
+            Some("audio") if audio_codec.is_none() => {
+                audio_codec = stream
+                    .get("codec_name")
+                    .and_then(|v| v.as_str())
+                    .map(String::from);
+                sample_rate = stream
+                    .get("sample_rate")
+                    .and_then(|v| v.as_str())
+                    .and_then(|s| s.parse::<u32>().ok());
+                channels = stream
+                    .get("channels")
+                    .and_then(|v| v.as_u64())
+                    .map(|v| v as u32);
+                if duration_s <= 0.0 {
+                    if let Some(d) = stream.get("duration").and_then(parse_duration) {
+                        duration_s = d;
                     }
                 }
             }
@@ -634,7 +632,6 @@ pub fn parse_probe(path: &Path, root: &Value) -> MediaInfo {
         .and_then(|v| v.as_str())
         .unwrap_or("")
         .to_string();
-    let short_format = format_name.split(',').next().unwrap_or("").to_string();
     let bit_rate = format
         .get("bit_rate")
         .and_then(|v| v.as_str())
@@ -642,11 +639,7 @@ pub fn parse_probe(path: &Path, root: &Value) -> MediaInfo {
     MediaInfo {
         path: path.to_string_lossy().to_string(),
         file_name,
-        format: if short_format.is_empty() {
-            "unknown".into()
-        } else {
-            short_format
-        },
+        format: friendly_format(path, &format_name),
         duration_ms: (duration_s.max(0.0) * 1000.0).round() as u64,
         size_bytes,
         has_video,
@@ -659,6 +652,49 @@ pub fn parse_probe(path: &Path, root: &Value) -> MediaInfo {
         channels,
         bit_rate,
         title,
+    }
+}
+
+/// Human-friendly container label: ffprobe reports e.g. `mov,mp4,m4a,3gp,3g2,mj2` for MP4
+/// files, so prefer the file extension when it identifies the container unambiguously.
+fn friendly_format(path: &Path, format_name: &str) -> String {
+    let lower = format_name.to_lowercase();
+    let ext = path
+        .extension()
+        .map(|e| e.to_string_lossy().to_lowercase())
+        .unwrap_or_default();
+    let pick_ext = |default: &str| match ext.as_str() {
+        "mp4" | "m4v" | "m4a" | "mov" | "3gp" => ext.to_uppercase(),
+        _ => default.to_string(),
+    };
+    if lower.contains("mp4") || lower.contains("mov") {
+        return pick_ext("MP4");
+    }
+    if lower.contains("matroska") || lower.contains("webm") {
+        return if ext == "webm" {
+            "WEBM".into()
+        } else {
+            "MKV".into()
+        };
+    }
+    for (needle, label) in [
+        ("mp3", "MP3"),
+        ("wav", "WAV"),
+        ("flac", "FLAC"),
+        ("ogg", "OGG"),
+        ("aac", "AAC"),
+        ("avi", "AVI"),
+        ("mpeg", "MPEG"),
+    ] {
+        if lower.contains(needle) {
+            return label.into();
+        }
+    }
+    let first = format_name.split(',').next().unwrap_or("");
+    if first.is_empty() {
+        "unknown".into()
+    } else {
+        first.to_uppercase()
     }
 }
 
@@ -802,7 +838,7 @@ mod tests {
         assert_eq!(info.sample_rate, Some(48_000));
         assert_eq!(info.channels, Some(2));
         assert_eq!(info.title.as_deref(), Some("Demo"));
-        assert_eq!(info.format, "mov");
+        assert_eq!(info.format, "MP4");
     }
 
     #[test]

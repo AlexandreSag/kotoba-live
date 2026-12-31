@@ -78,14 +78,10 @@ impl StreamResampler {
         out
     }
 
-    fn drain(&mut self, flush: bool) -> Vec<f32> {
+    fn drain(&mut self, _flush: bool) -> Vec<f32> {
         let mut out = Vec::new();
         let len = self.buf.len() as f64;
-        let limit = if flush {
-            len - (HALF_TAPS as f64 + 1.0)
-        } else {
-            len - (HALF_TAPS as f64 + 1.0)
-        };
+        let limit = len - (HALF_TAPS as f64 + 1.0);
         while self.pos <= limit && self.pos < len {
             out.push(self.interpolate(self.pos));
             self.pos += self.step;

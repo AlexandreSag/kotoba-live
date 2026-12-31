@@ -410,8 +410,8 @@ pub struct AppSettings {
     pub live: LiveSettings,
     pub translation: TranslationSettings,
     pub shortcuts: Shortcuts,
-    /// Overlay window receives clicks (false = click-through).
-    pub overlay_interactive: bool,
+    /// When true, mouse clicks pass through the overlay to the app underneath.
+    pub overlay_click_through: bool,
     /// Overlay is shown when live transcription starts.
     pub overlay_auto_show: bool,
     /// Show latency / RTF diagnostics in the live view.
@@ -427,7 +427,7 @@ impl Default for AppSettings {
             live: LiveSettings::default(),
             translation: TranslationSettings::default(),
             shortcuts: Shortcuts::default(),
-            overlay_interactive: true,
+            overlay_click_through: false,
             overlay_auto_show: true,
             show_diagnostics: true,
         }
@@ -491,12 +491,14 @@ mod tests {
 
     #[test]
     fn sanitizes_style() {
-        let mut style = SubtitleStyle::default();
-        style.font_size = 500;
-        style.background_opacity = 3.0;
-        style.text_color = "red".into();
-        style.position = "diagonal".into();
-        style.japanese_script = "kana".into();
+        let style = SubtitleStyle {
+            font_size: 500,
+            background_opacity: 3.0,
+            text_color: "red".into(),
+            position: "diagonal".into(),
+            japanese_script: "kana".into(),
+            ..Default::default()
+        };
         let s = style.sanitized();
         assert_eq!(s.font_size, 96);
         assert_eq!(s.background_opacity, 1.0);
@@ -510,9 +512,11 @@ mod tests {
     fn roundtrips_forward_compatible() {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("settings.json");
-        let mut s = AppSettings::default();
-        s.ui_language = "ja".into();
-        s.theme = "dark".into();
+        let mut s = AppSettings {
+            ui_language: "ja".into(),
+            theme: "dark".into(),
+            ..Default::default()
+        };
         s.subtitle_style.japanese_script = "hiragana".into();
         s.save(&path).unwrap();
         let loaded = AppSettings::load(&path);

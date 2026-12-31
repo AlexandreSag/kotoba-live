@@ -87,8 +87,6 @@ enum EngineKind {
 struct ModelParams {
     start_id: i64,
     eos_id: i64,
-    pad_id: i64,
-    bos_id: i64,
     vocab_size: usize,
     heads: usize,
     head_dim: usize,
@@ -105,7 +103,6 @@ struct PastEntry {
 }
 
 struct LoadedSession {
-    pack_id: String,
     engine: EngineKind,
     src_lang: String,
     tgt_lang: String,
@@ -199,7 +196,6 @@ fn parse_params(config: &Value, is_m2m: bool) -> Result<ModelParams> {
     let start_id = json_i64(config, "decoder_start_token_id").unwrap_or(if is_m2m { 2 } else { 0 });
     let eos_id = json_i64(config, "eos_token_id").unwrap_or(0);
     let pad_id = json_i64(config, "pad_token_id").unwrap_or(if is_m2m { 1 } else { start_id });
-    let bos_id = json_i64(config, "bos_token_id").unwrap_or(0);
     let vocab_size = json_i64(config, "vocab_size").unwrap_or(0).max(1) as usize;
     let heads = json_i64(config, "decoder_attention_heads")
         .unwrap_or(8)
@@ -231,8 +227,6 @@ fn parse_params(config: &Value, is_m2m: bool) -> Result<ModelParams> {
     Ok(ModelParams {
         start_id,
         eos_id,
-        pad_id,
-        bos_id,
         vocab_size,
         heads,
         head_dim: (d_model / heads).max(1),
@@ -410,7 +404,6 @@ impl LoadedSession {
             }
         }
         let session = Self {
-            pack_id: pack.id.clone(),
             engine,
             src_lang: pack.source_language.clone().unwrap_or_default(),
             tgt_lang: pack.target_language.clone().unwrap_or_default(),
