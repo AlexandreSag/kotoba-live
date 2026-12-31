@@ -205,6 +205,18 @@ Browser media access is restricted to files explicitly authorised by `probe_medi
 - **Burn-in** selects hardware H.264 encoders when the user chooses one and the FFmpeg
   build supports it.
 
+## Windows packaging
+
+The prebuilt ONNX Runtime linked on Windows imports `DirectML.dll`; `ort-sys` copies it
+next to the compiled binary, but `tauri-build` resolves bundle resources before normal
+dependencies are compiled and the NSIS bundler only ships the main binary, sidecars and
+configured resources. The `beforeBuildCommand` / `beforeDevCommand` hook
+(`scripts/tauri-before.mjs`) therefore compiles `kotoba-core` first on Windows, stages
+`DirectML.dll` in `src-tauri/resources/` (git-ignored) and
+`src-tauri/tauri.windows.conf.json` maps it to the installer root. Release executables use
+the Windows GUI subsystem, NSIS installs per-user with an embedded offline WebView2
+installer and the release workflow selects platforms through a `workflow_dispatch` input.
+
 ## Testing and benchmarks
 
 - `cargo test -p kotoba-core -p kotoba-cli` — 50+ unit tests covering settings, text

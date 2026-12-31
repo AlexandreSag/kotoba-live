@@ -128,12 +128,17 @@ The package installs the app, the `kotoba-live` binary and bundled `ffmpeg` / `f
 sidecars (≈159 MiB download, ≈398 MB installed) and declares its runtime dependencies
 (WebKitGTK 4.1, GTK 3, PulseAudio/ALSA libraries, GStreamer codecs for video playback).
 
-**Windows and macOS** — the Tauri bundles (NSIS installer with an offline WebView2
-installer and FR/EN/JA languages; `.app`/`.dmg` for Apple Silicon and Intel) are configured
-in `src-tauri/tauri.conf.json` and built by the release workflow
-(`.github/workflows/release.yml`, triggered by a `v*` tag or manually). They were not
-compiled or run in the Linux-only environment where this version was developed; see
-[Platform status](#platform-status).
+**Windows** — the NSIS installer `Kotoba.Live_0.1.0_x64-setup.exe` (≈340 MiB) is built by
+the release workflow (`.github/workflows/release.yml`, `platform=windows`) and attached to
+the draft GitHub release `v0.1.0` (a copy is kept in `artifacts/`). It installs per-user
+with French, English and Japanese installer languages and bundles `kotoba-live.exe`,
+`ffmpeg.exe`, `ffprobe.exe`, `DirectML.dll` (imported by the statically linked ONNX
+Runtime) and the offline WebView2 runtime installer, so setup works without a network
+connection. See [Platform status](#platform-status).
+
+**macOS** — the `.app`/`.dmg` bundles for Apple Silicon and Intel are configured in
+`src-tauri/tauri.conf.json` and built by the same workflow (`platform=macos` or a `v*`
+tag); they were not compiled or run in this Linux-only environment.
 
 ### 2. Install models (first run)
 
@@ -211,6 +216,13 @@ npm run tauri build                                  # release app + installers 
 
 Development mode: `npm run tauri dev` (Vite on port 1420 + Tauri shell). Frontend-only
 checks: `npm run typecheck && npm test && npm run build`.
+
+On Windows the `beforeDevCommand` / `beforeBuildCommand` hook
+(`scripts/tauri-before.mjs`) first compiles `kotoba-core` so `ort-sys` provides
+`DirectML.dll`, stages it into `src-tauri/resources/` and
+`src-tauri/tauri.windows.conf.json` bundles it next to the app — required for the app to
+start. The installer is written to `target\release\bundle\nsis\`. On Linux and macOS
+the hook only runs the frontend step.
 
 **GPU translation (optional).** Default builds use the ONNX Runtime CPU execution provider.
 Build with Cargo features forwarded through the Tauri app to enable alternatives:
@@ -291,7 +303,7 @@ The vendored `vendor/tinyasr` crate is TinyASR pinned at
 | Platform | Build | Runtime validation |
 | --- | --- | --- |
 | **Linux x64** | Release binary + `.deb` built and bundled here | Full GUI end-to-end under Xvfb: live pipeline (via deterministic test audio feeder), overlay, video import, editor playback, export, burn-in, history, model download/removal, settings, fr/en/ja, light/dark |
-| **Windows x64** | NSIS/WebView2 config, WASAPI loopback path and sidecar preparation script included; release workflow builds it on tags | Not built or run in this Linux environment |
+| **Windows x64** | NSIS installer built by the release workflow (`platform=windows`): `Kotoba.Live_0.1.0_x64-setup.exe` (≈340 MiB), uploaded to the draft release `v0.1.0` and copied to `artifacts/` | Not executed on a real Windows machine here. Payload verified offline: x86-64 GUI-subsystem `kotoba-live.exe`, bundled `DirectML.dll` matching the executable's `directml.dll` import, `ffmpeg.exe`, `ffprobe.exe` and the offline WebView2 installer |
 | **macOS (arm64 / x64)** | `.app`/`.dmg` config, CoreAudio loopback path included; release workflow builds both architectures | Not built or run in this Linux environment |
 
 Notes on validation limits:
@@ -304,6 +316,10 @@ Notes on validation limits:
 - The Linux package was installed with `dpkg`/dependency checks and launched from the
   installed binary; third-party GPU encoders (NVENC, QSV, AMF, VideoToolbox) depend on the
   host hardware/drivers and were not available in the container (x264 burn-in was verified).
+- The Windows installer was produced by the release workflow and its contents were checked
+  with 7-Zip and PE inspection (subsystem, imported DLLs, sidecars), but it was not launched
+  on Windows in this environment; the Windows loopback capture path is likewise unexercised
+  on hardware.
 
 ### Headless testing hooks
 
@@ -321,7 +337,7 @@ crates/kotoba-cli/      `kotoba` command-line front end
 src-tauri/              Tauri 2 desktop shell (capture, live, jobs, overlay, commands)
 src/                    React 19 + TypeScript UI (pages, components, state, i18n, styles)
 vendor/tinyasr/         pinned TinyASR source (excluded from the workspace)
-scripts/                Docker builder, sidecar preparation, benchmark wrapper, manifest tool
+scripts/                Docker builder, sidecar prep, Tauri before-build hook, benchmark wrapper, manifest tool
 docs/                   architecture, model catalogue, benchmarks, screenshots
 fixtures/               small test media
 .github/workflows/      CI (typecheck/tests/lint/check) and multi-platform release

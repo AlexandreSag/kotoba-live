@@ -114,6 +114,8 @@ pack adds the model working set shown above (M2M100 is the heavy one).
 | Bundled `ffmpeg` sidecar                        | ≈174 MB    |
 | Bundled `ffprobe` sidecar                       | ≈174 MB    |
 | `kotoba-live` executable                        | ≈44 MB     |
+| `Kotoba.Live_0.1.0_x64-setup.exe` (Windows installer) | ≈340 MiB (356 MB) |
+| Windows payload (`kotoba-live.exe` / `ffmpeg.exe` / `ffprobe.exe` / `DirectML.dll`) | 43 / 83 / 63 / 18.5 MB, plus a 295 MB embedded WebView2 offline installer |
 
 No models are embedded: the installer ships the app, engine and FFmpeg sidecars only.
 Model packs are downloaded on demand (see [MODELS.md](MODELS.md)); a typical bilingual
