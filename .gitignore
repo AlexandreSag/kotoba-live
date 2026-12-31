@@ -27,3 +27,7 @@ Thumbs.db
 .idea/
 .vscode/*
 !.vscode/extensions.json
+src-tauri/binaries/
+
+# Local build artifacts (installers kept out of git; attach them to releases)
+artifacts/

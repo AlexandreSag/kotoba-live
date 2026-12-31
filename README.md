@@ -1,5 +1,342 @@
-<img src="assets/icon.svg" width="64" height="64" alt="">
+<p align="center">
+  <img src="assets/icon.svg" width="88" height="88" alt="Kotoba Live">
+</p>
 
-# Kotoba Live
+<h1 align="center">Kotoba Live</h1>
 
-Created in [T3 Code](https://t3.codes).
+<p align="center">
+  <strong>Local-first transcription, translation and subtitling.</strong><br>
+  Live bilingual subtitles over any video, game or browser — and a complete subtitle studio for your files.<br>
+  Everything runs on your machine. No account, no subscription, no cloud API.
+</p>
+
+<p align="center">
+  <img src="docs/screenshots/live.png" alt="Kotoba Live — Live transcription with bilingual subtitles" width="900">
+</p>
+
+## Highlights
+
+- **Live transcription & translation** of your microphone **or system audio** (what is playing
+  on your computer), with automatic spoken-language detection, bilingual segments and an
+  always-on-top, transparent, draggable subtitle overlay.
+- **File studio** — import audio or video, transcribe, translate, edit with a synchronized
+  video player, export to **SRT, VTT, TXT or JSON**, and **burn subtitles** into a video copy
+  with the same visual style as the overlay.
+- **Japanese mode** — kanji + kana, hiragana-only or katakana-only reading, with Japanese
+  source and translation packs.
+- **On-demand model manager** — 53 verified packs (TinyASR v10 speech models, OPUS-MT and
+  M2M100 translation models, VAD/LID/punctuation engines) downloaded only when you ask for
+  them. Once installed, the app works fully offline.
+- **Private by design** — audio, transcripts, history and models never leave the machine.
+  The only network access is the explicit model download you start.
+- **Premium interface** — a warm “Sumi & Vermilion” design language in light and dark
+  themes, French / English / Japanese UI, keyboard-first, with Lucide icons and fluid
+  motion.
+- **Native speed** — Rust engine, TinyASR INT4 SIMD recognition (~20–40× faster than real
+  time on CPU after load), ONNX Runtime translation, bundled FFmpeg sidecars, optional GPU
+  execution providers.
+
+## Screenshots
+
+| Import & file pipeline | Transcript editor |
+| --- | --- |
+| ![Import](docs/screenshots/import.png) | ![Editor](docs/screenshots/editor.png) |
+
+| Model manager | Settings |
+| --- | --- |
+| ![Models](docs/screenshots/models.png) | ![Settings](docs/screenshots/settings.png) |
+
+| History | Live (dark) |
+| --- | --- |
+| ![History](docs/screenshots/history.png) | ![Live dark](docs/screenshots/live-dark.png) |
+
+> Screenshots are captured from the real Linux build running under Xvfb with real models.
+
+## Features in detail
+
+### Live
+
+- Capture from a **microphone** or **system audio**. On Linux, PulseAudio/PipeWire monitor
+  sources are discovered automatically; on Windows/macOS, CPAL loopback capture is used
+  (WASAPI loopback, CoreAudio process loopback).
+- Automatic language identification (`engine-lid`) or a pinned language, beam width,
+  context/hotword phrases, and automatic Japanese script handling.
+- Streaming partial transcript with live translation of finished segments; input level
+  meter; timer and latency diagnostics.
+- **Subtitle overlay**: separate transparent, frameless, always-on-top window positioned
+  bottom-centre by default. Drag it anywhere; toggle **click-through** so clicks reach the
+  video, game or browser behind it. When idle it shows a styled sample of your current
+  subtitle look.
+- Session summary with duration, processing time, segment count and a shortcut to open the
+  transcript in the editor.
+
+### Import & editor
+
+- Drag and drop (or pick) audio and video files — MP3, WAV, M4A, AAC, FLAC, OGG, Opus, WMA,
+  MP4, MKV, MOV, WebM, AVI, M4V, TS, MPG, WMV, FLV.
+- Probe panel with container, codecs, resolution, frame rate, sample rate, duration and size.
+- Options: title, source language (auto or fixed), target language, Japanese script,
+  bilingual mode, quality (fast / balanced / high, beam 1 / 4 / 5) and context phrases.
+- Background job with phase-by-phase progress, ETA and cancellation; transcripts are saved
+  to local history automatically.
+- Editor with a **synchronized video player** (or audio waveform), scrubber, playback speed,
+  active-segment highlighting, follow-playhead, editable timestamps (`MM:SS.mmm`), inline
+  source and translation editing, add/delete segments, dirty-state tracking and `Ctrl/Cmd+S`.
+- **Export** to SRT, VTT, TXT or JSON — source only, translation only, or bilingual — via
+  the native save dialog.
+- **Burn-in**: hardsub a video copy in source, translation or bilingual mode, with CRF
+  quality choice and CPU (x264) or hardware encoders (NVENC, Quick Sync, AMF, VideoToolbox)
+  when the bundled FFmpeg reports them.
+
+### Models, history, settings
+
+- **Model manager**: storage usage ring, search and filters, per-pack size and language
+  chips, download progress with speed/ETA, SHA-256 verification and extraction states,
+  cancellation, removal with confirmation.
+- **History**: local SQLite store with stats, search, source/target info, reopen in editor,
+  delete.
+- **Settings**: theme (light / dark / system), interface language, subtitle appearance
+  (font, size, colours, background colour and opacity, position, shadow, Japanese script)
+  with a live preview stage, overlay defaults, live capture defaults, translation
+  device/threads/cache, rebindable global shortcuts, storage paths and “clear history”.
+- Model display names, metadata and sources are documented in [docs/MODELS.md](docs/MODELS.md).
+
+### Global shortcuts
+
+| Action | Default |
+| --- | --- |
+| Start / stop live transcription | `Ctrl/Cmd + Shift + L` |
+| Show / hide subtitle overlay | `Ctrl/Cmd + Shift + O` |
+| Toggle overlay click-through | `Ctrl/Cmd + Shift + T` |
+| Show / hide main window | `Ctrl/Cmd + Shift + K` |
+| Editor: play / pause · save | `Space` · `Ctrl/Cmd + S` |
+
+All four global shortcuts can be re-recorded in Settings → Shortcuts.
+
+## Using Kotoba Live
+
+### 1. Install
+
+**Linux (built and verified here)** — a Debian package is produced by the release build:
+
+```bash
+sudo apt install ./artifacts/kotoba-live_0.1.0_amd64.deb
+kotoba-live
+```
+
+The package installs the app, the `kotoba-live` binary and bundled `ffmpeg` / `ffprobe`
+sidecars (≈159 MiB download, ≈398 MB installed) and declares its runtime dependencies
+(WebKitGTK 4.1, GTK 3, PulseAudio/ALSA libraries, GStreamer codecs for video playback).
+
+**Windows and macOS** — the Tauri bundles (NSIS installer with an offline WebView2
+installer and FR/EN/JA languages; `.app`/`.dmg` for Apple Silicon and Intel) are configured
+in `src-tauri/tauri.conf.json` and built by the release workflow
+(`.github/workflows/release.yml`, triggered by a `v*` tag or manually). They were not
+compiled or run in the Linux-only environment where this version was developed; see
+[Platform status](#platform-status).
+
+### 2. Install models (first run)
+
+Kotoba Live ships no models inside the installer. Open **Models** and install:
+
+1. the engine packs — `engine-vad` (required), `engine-lid` (for automatic language
+   detection), `engine-para` (punctuation), ≈6.5 MB total;
+2. the speech pack(s) for your languages (e.g. `asr-fr-de`, `asr-en-es-it-pt`, `asr-ja`),
+   30–40 MB each;
+3. one translation pack per direction you need (e.g. `tr-fr-en`, `tr-en-fr`, `tr-ja-en`,
+   `tr-en-ja`), 112–640 MB each.
+
+A typical bilingual setup is 300–600 MB. Downloads are checksum-verified, resumable by
+retrying, and can be removed at any time from the same page. After that you can disconnect
+from the network: transcription, translation, export and burn-in stay fully local.
+
+### 3. Go live or import a file
+
+- **Live**: choose microphone or system audio, source = automatic, pick a target language
+  and press *Start* (`Ctrl/Cmd + Shift + L`). Show the overlay with `Ctrl/Cmd + Shift + O`;
+  drag it over your video and press `Ctrl/Cmd + Shift + T` to let clicks pass through.
+- **Import**: drop a file, confirm language/translation options and follow the job. The
+  transcript opens in the **Editor**, where you can refine it, export subtitles or burn
+  them into the video.
+
+### Data directory
+
+Settings, history and models live in the platform application-data directory for
+`com.kotobalive.app` (for example `~/.local/share/com.kotobalive.app` on Linux). Set
+`KOTOBA_DATA_DIR` to use a custom directory for both the app and the CLI.
+
+## Engine CLI
+
+The `kotoba` CLI drives the same engine without the UI:
+
+```bash
+cargo build --release -p kotoba-cli          # produces target/release/kotoba
+
+kotoba doctor                                # environment + installed packs diagnostics
+kotoba models list                           # catalogue, sizes and installation state
+kotoba models install engine-vad asr-fr-de tr-fr-en
+kotoba detect interview.wav                  # spoken-language identification
+kotoba transcribe video.mp4 --language auto --to en --bilingual \
+  --format srt --out video.en.srt --context "Kotoba Live, TinyASR"
+kotoba translate "Bonjour le monde" --from fr --to en
+kotoba burn video.mp4 transcript.json video.subtitled.mp4 --mode bilingual
+kotoba bench clip1.mp3 clip2.mp3 --language auto --to en --repeat 3
+```
+
+`transcribe` accepts `--format srt|vtt|txt|json`, `--out` (JSON prints to stdout when no
+`--out` is given), `--beam 1..5`, `--threads`, `--title`, repeatable `--context`,
+`--no-history` and `--quiet`. FFmpeg is discovered from `KOTOBA_FFMPEG` / `KOTOBA_FFPROBE`,
+the bundled sidecars, or `PATH`.
+
+## Building from source
+
+### Prerequisites
+
+- Node.js 22+ and npm
+- Rust stable (1.85+; tested with 1.101) with `rustfmt` and `clippy`
+- Platform Tauri 2 requirements: on Linux `libwebkit2gtk-4.1-dev`, `libgtk-3-dev`,
+  `libayatana-appindicator3-dev`, `librsvg2-dev`, `libasound2-dev`, `libpulse-dev`,
+  `patchelf`; on Windows the MSVC build tools and WebView2; on macOS Xcode command-line
+  tools.
+- Static FFmpeg/FFprobe binaries for the sidecars.
+
+### Steps
+
+```bash
+npm ci
+npm install --no-save ffmpeg-static ffprobe-static   # or set FFMPEG_BIN / FFPROBE_BIN
+node scripts/prepare-sidecars.mjs                    # copies sidecars with the Rust target triple
+npm run tauri build                                  # release app + installers in target/release/bundle
+```
+
+Development mode: `npm run tauri dev` (Vite on port 1420 + Tauri shell). Frontend-only
+checks: `npm run typecheck && npm test && npm run build`.
+
+**GPU translation (optional).** Default builds use the ONNX Runtime CPU execution provider.
+Build with Cargo features forwarded through the Tauri app to enable alternatives:
+
+```bash
+npm run tauri build -- --features gpu-cuda       # CUDA-enabled ONNX Runtime
+npm run tauri build -- --features gpu-directml   # Windows DirectML
+```
+
+The Settings page reports the compiled translation backend.
+
+### Reproducible Linux build environment
+
+`scripts/Dockerfile.builder` defines the Debian trixie image used to build and test this
+release (Rust + Node 24, WebKitGTK 4.1, GStreamer codecs for video playback, Xvfb and
+xdotool for headless UI verification):
+
+```bash
+docker build -t kotoba-builder -f scripts/Dockerfile.builder .
+docker run --rm -v "$PWD":/app -v kotoba-cargo:/cargo -v kotoba-target:/target \
+  -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target -w /app \
+  kotoba-builder npx tauri build --bundles deb
+```
+
+The resulting package is written to `/target/release/bundle/deb/`. A copy of the verified
+build is kept at `artifacts/kotoba-live_0.1.0_amd64.deb` (ignored by git).
+
+## Tests and benchmarks
+
+| Suite | Command | Result (this build) |
+| --- | --- | --- |
+| Frontend typecheck | `npm run typecheck` | clean |
+| Frontend unit tests (Vitest) | `npm test` | 47 passed in 4 files |
+| Rust core + CLI tests | `cargo test -p kotoba-core -p kotoba-cli` | 52 passed |
+| Lint / format | `cargo fmt --all -- --check` · `cargo clippy -p kotoba-core -p kotoba-cli --all-targets -- -D warnings` | clean |
+| Desktop check | `cargo check -p kotoba-live` (CI installs Tauri deps first) | clean |
+
+The frontend tests cover formatting, subtitle style resolution and overlay cue selection,
+error mapping, and i18n completeness (key parity, placeholders, interpolation, literal key
+usage). CI (`.github/workflows/ci.yml`) runs the same checks for frontend, core/CLI and the
+Linux desktop build.
+
+Real-model benchmarks (auto language detection, ASR, cold translation, memory) are
+published in [docs/BENCHMARKS.md](docs/BENCHMARKS.md) and reproducible with
+`scripts/bench.sh`. Headline numbers on an Intel i7-10750H (CPU only):
+
+| Workload | Result |
+| --- | --- |
+| ASR + auto LID, 12 s clips | 500–860 ms total (RTF 0.041–0.066), ≈200–230 ms model load |
+| Translation cold, fr/en/ja → en/fr (OPUS-MT) | 1.45–1.67 s |
+| Translation cold, en → ja / fr → ja (M2M100, pivot for fr) | 5.4 s / 7.0 s |
+| Peak RSS | 108 MB ASR only · 644 MB with OPUS-MT · 1.7–2.3 GB with M2M100 |
+
+## Architecture
+
+```
+Tauri 2 shell (src-tauri/)  ── commands · live worker · file jobs · CPAL capture
+        │                      overlay window · global shortcuts · model downloads
+        ▼ Rust API                         ▲ events (live://, job://, model://, overlay://)
+kotoba-core (crates/)       ── TinyASR ASR · LID · VAD · ONNX translation · FFmpeg
+        │                      SRT/VTT/TXT/JSON · ASS burn-in · SQLite history · settings
+        ▼
+kotoba CLI (crates/)        ── doctor · models · transcribe · translate · burn · bench
+React + TypeScript UI (src/) ── main window + overlay · i18n fr/en/ja · “Sumi & Vermilion”
+```
+
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — module map, repository layout, live/file
+  data flows, IPC commands and events, storage, hardware acceleration, testing hooks.
+- [docs/MODELS.md](docs/MODELS.md) — the 53-pack catalogue, routes and pivots, integrity
+  checks, network activity, attribution.
+- [docs/BENCHMARKS.md](docs/BENCHMARKS.md) — methodology, measured numbers, reproduction.
+
+The vendored `vendor/tinyasr` crate is TinyASR pinned at
+`c2e03f26442ab2e4b9e14c3919a85eede2f86d84` and is excluded from the workspace.
+
+## Platform status
+
+| Platform | Build | Runtime validation |
+| --- | --- | --- |
+| **Linux x64** | Release binary + `.deb` built and bundled here | Full GUI end-to-end under Xvfb: live pipeline (via deterministic test audio feeder), overlay, video import, editor playback, export, burn-in, history, model download/removal, settings, fr/en/ja, light/dark |
+| **Windows x64** | NSIS/WebView2 config, WASAPI loopback path and sidecar preparation script included; release workflow builds it on tags | Not built or run in this Linux environment |
+| **macOS (arm64 / x64)** | `.app`/`.dmg` config, CoreAudio loopback path included; release workflow builds both architectures | Not built or run in this Linux environment |
+
+Notes on validation limits:
+
+- The headless container has no physical microphone or sound card. Live capture was
+  validated end-to-end through `KOTOBA_LIVE_TEST_AUDIO`, which streams a real audio file
+  through the same capture → VAD → ASR → translation → overlay pipeline in real time; the
+  microphone and system-audio **device enumeration** code paths (CPAL) were compiled and
+  unit-checked but not exercised with hardware.
+- The Linux package was installed with `dpkg`/dependency checks and launched from the
+  installed binary; third-party GPU encoders (NVENC, QSV, AMF, VideoToolbox) depend on the
+  host hardware/drivers and were not available in the container (x264 burn-in was verified).
+
+### Headless testing hooks
+
+For automated UI tests, the app honours a few environment variables: `KOTOBA_DATA_DIR`,
+`KOTOBA_START_ROUTE` (`live`, `import`, `models`, …), `KOTOBA_AUTOSTART_LIVE=1`,
+`KOTOBA_LIVE_TEST_AUDIO=/path/file` (streams the file as capture input),
+`KOTOBA_LIVE_TEST_LOOP=1`, `KOTOBA_LIVE_TEST_SPEED=2` and `KOTOBA_FFMPEG` /
+`KOTOBA_FFPROBE`. They are inert unless set.
+
+## Project layout
+
+```
+crates/kotoba-core/     engine library: ASR, LID, translation, media, formats, history, models
+crates/kotoba-cli/      `kotoba` command-line front end
+src-tauri/              Tauri 2 desktop shell (capture, live, jobs, overlay, commands)
+src/                    React 19 + TypeScript UI (pages, components, state, i18n, styles)
+vendor/tinyasr/         pinned TinyASR source (excluded from the workspace)
+scripts/                Docker builder, sidecar preparation, benchmark wrapper, manifest tool
+docs/                   architecture, model catalogue, benchmarks, screenshots
+fixtures/               small test media
+.github/workflows/      CI (typecheck/tests/lint/check) and multi-platform release
+```
+
+## Licences and credits
+
+- Kotoba Live is released under the **MIT** licence.
+- **TinyASR** (speech recognition, VAD, language ID, punctuation) is Apache-2.0 / MIT by
+  Daniil Karaush — <https://github.com/dkaraush/tinyasr>.
+- **OPUS-MT** translation models are CC-BY-4.0 by the Helsinki-NLP group
+  (Hugging Face); the **M2M100 418M** model used for `en → ja` is CC-BY-NC-4.0 (research /
+  non-commercial use — see [docs/MODELS.md](docs/MODELS.md#attribution)).
+- **FFmpeg** is a trademark of Fabrice Bellard; the bundled static builds come from
+  `ffmpeg-static` / `ffprobe-static` and remain under their respective licences (LGPL/GPL).
+- Fonts: **Inter** (SIL Open Font License) via `@fontsource-variable/inter`; Japanese serif
+  fallbacks rely on system fonts (Noto Serif JP, Hiragino Mincho, Yu Mincho).
+- Icons: **Lucide** (ISC licence).
