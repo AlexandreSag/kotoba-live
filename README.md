@@ -223,11 +223,16 @@ Kotoba Live publishes signed releases on the public GitHub repository
   issued for a different version) and installs it: passive NSIS installer on Windows,
   `.deb` or AppImage on Linux, `.app` archive on macOS — then restarts the app.
 
-Published releases: **v0.2.3** (current — Windows launches on a clean installation thanks
-to bundled Visual C++ runtime DLLs, WASAPI loopback survives playback discontinuities,
-automatic detection names speech languages whose model is missing, the Live page lists
-the installed detection languages, bootstrap retries while app state registers),
-**v0.2.2** (Fuji Caption logo on the app, packages and the Windows
+Published releases: **v0.3.1** (current — GPU translation sessions cap CPU-fallback
+threads for lower live latency, tuned NVENC p4/hq burn-in encoding, first-display
+latency metrics and GPU NVML sampling; see `RELEASE_NOTES.md`), **v0.3.0** (real-time live
+subtitles and translation with preloaded models, translation profiles, direct
+PulseAudio/PipeWire capture on Linux, Japanese character-level segmentation, block
+cueing for long files, MIT licence and verified model licences), **v0.2.3** (Windows
+launches on a clean installation thanks to bundled Visual C++ runtime DLLs, WASAPI
+loopback survives playback discontinuities, automatic detection names speech languages
+whose model is missing, the Live page lists the installed detection languages, bootstrap
+retries while app state registers), **v0.2.2** (Fuji Caption logo on the app, packages and the Windows
 installer/uninstaller), **v0.2.1** (first release with the unified Fuji Caption branding;
 its Windows setup still used Tauri's default installer icon) and **v0.2.0** (first release
 with signed in-app updates; previous icon).
@@ -250,6 +255,15 @@ the published `0.2.3` installer on the same VM, still without any VC runtime in
 `System32`, launched straight into live Japanese → French system-audio transcription with
 the bilingual overlay. The `docs/screenshots/updates.png` screenshot above was refreshed
 from the published `0.2.3` AppImage.
+
+The published `v0.3.0` Windows release was also validated in the same VM: the installed
+`0.2.3` app detected `0.3.0`, downloaded the published 356 MB installer, verified its
+signature, installed it and relaunched as `0.3.0`; the release notes and the Fast /
+Balanced / High quality profile cards appeared with the DirectML backend. A clean
+uninstall and silent reinstall from the published installer (matching the published
+SHA-256) launched straight into live Japanese → French system-audio transcription with
+bilingual overlay and bilingual transcript. `v0.3.1` builds on that release with the
+CUDA/DirectML thread-cap and NVENC encoder tuning only.
 
 ### Publishing a new version
 

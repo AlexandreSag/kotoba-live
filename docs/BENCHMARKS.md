@@ -197,8 +197,9 @@ Method:
 - **CPU / GPU** — mean process-tree CPU during playback (6 cores / 12 threads). Peak RSS
   was 1.0–1.8 GB with translation loaded (vs 1.1–1.8 GB before). GPU utilisation, memory
   and board power were sampled every 250 ms with NVML during playback on the CUDA runs.
-- Accuracy and profile tuning are from the 0.3.0 build; the CUDA rows below were re-run
-  after capping CUDA sessions' CPU-fallback thread pool at 4 (see GPU utilisation).
+- Accuracy and profile tuning are from the 0.3.0 measurements; the CUDA rows below were
+  re-run on the 0.3.1 build after capping CUDA sessions' CPU-fallback thread pool at 4
+  (see GPU utilisation).
 
 ### p8u (60 s)
 
