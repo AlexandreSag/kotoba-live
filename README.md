@@ -227,11 +227,18 @@ and leaves the installed binary untouched.
 
 1. Bump the version in `Cargo.toml` (workspace), `src-tauri/Cargo.toml`,
    `src-tauri/tauri.conf.json`, `package.json` and `package-lock.json`.
-2. Commit and push to `main`, then run the Release workflow (`platform=windows`, then
+2. Write the release notes in `RELEASE_NOTES.md` for the upcoming release. Its first line
+   must be `Kotoba Live X.Y.Z — what's new` (matching the new version) followed by the
+   user-facing changes, one per line starting with `- `. Keep it plain text — no `**bold**`
+   or `#` headings — because the same text is used verbatim as the GitHub release body and
+   as the `latest.json` notes displayed in the app's update card (Settings → Mises à jour).
+   The Release workflow fails before building if the first line does not contain the
+   version being built, so notes can never silently fall back to the generic template.
+3. Commit and push to `main`, then run the Release workflow (`platform=windows`, then
    `platform=linux`; `all` also builds macOS). Each job signs its installer with the
    `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` repository secrets and
    creates or merges `latest.json` on the draft release `vX.Y.Z`.
-3. Publish the draft release (`gh release edit vX.Y.Z --draft=false --latest`, or the GitHub
+4. Publish the draft release (`gh release edit vX.Y.Z --draft=false --latest`, or the GitHub
    UI). Installed apps pick it up on their next check.
 
 The minisign key pair was generated with `npx tauri signer generate`; the public key lives

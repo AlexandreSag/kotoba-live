@@ -37,6 +37,7 @@ React/TypeScript interface.
 | `vendor/tinyasr/` | TinyASR v10 source, vendored and pinned (Apache-2.0) |
 | `scripts/` | Model manifest generator, sidecar preparation, benchmark helpers |
 | `docs/` | Architecture, models, benchmarks |
+| `RELEASE_NOTES.md` | Plain-text "what's new" for the next release: GitHub release body and `latest.json` notes (app update card) |
 | `.github/workflows/` | CI (tests) and cross-platform release builds |
 
 ### `kotoba-core` modules

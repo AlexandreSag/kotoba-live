@@ -82,6 +82,38 @@ jobs:
       - name: Prepare FFmpeg sidecars
         run: node scripts/prepare-sidecars.mjs
 
+      # The release notes live in RELEASE_NOTES.md: they become the GitHub release body
+      # AND the latest.json "notes" shown in the app's update card. Fail early when they
+      # were not written for the version being built.
+      - name: Prepare release notes
+        id: notes
+        run: |
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          first_line=$(head -n 1 RELEASE_NOTES.md)
+          case "$first_line" in
+            *"$version"*) ;;
+            *)
+              echo "::error file=RELEASE_NOTES.md::RELEASE_NOTES.md must start with 'Kotoba Live $version — what's new' and list the changes in this release (see README: Publishing a new version)."
+              exit 1
+              ;;
+          esac
+          {
+            echo 'body<<__KOTOBA_RELEASE_NOTES__'
+            cat RELEASE_NOTES.md
+            printf '\n%s\n' \
+              'Local-first transcription, translation and subtitling for Windows, macOS and Linux.' \
+              '' \
+              '- Live transcription (microphone + system audio) with bilingual overlay' \
+              '- File import, transcript editor, SRT/VTT/TXT/JSON export and subtitle burn-in' \
+              '- GPU-accelerated translation (DirectML on Windows, CUDA builds on Linux) with automatic CPU fallback' \
+              '- Signed in-app updates: the app checks for new versions at startup and can install them from Settings' \
+              '- On-demand verified model downloads; 100% offline after installation' \
+              '- Interface available in French, English and Japanese' \
+              '' \
+              'Download the installer for your platform below. Models are downloaded from inside the app.'
+            echo '__KOTOBA_RELEASE_NOTES__'
+          } >> "$GITHUB_OUTPUT"
+
       - name: Build and bundle
         uses: tauri-apps/tauri-action@v0
         env:
@@ -91,17 +123,7 @@ jobs:
         with:
           tagName: v__VERSION__
           releaseName: "Kotoba Live v__VERSION__"
-          releaseBody: |
-            Local-first transcription, translation and subtitling for Windows, macOS and Linux.
-
-            - Live transcription (microphone + system audio) with bilingual overlay
-            - File import, transcript editor, SRT/VTT/TXT/JSON export and subtitle burn-in
-            - GPU-accelerated translation (DirectML on Windows, CUDA builds on Linux) with automatic CPU fallback
-            - Signed in-app updates: the app checks for new versions at startup and can install them from Settings
-            - On-demand verified model downloads; 100% offline after installation
-            - Interface available in French, English and Japanese
-
-            Download the installer for your platform below. Models are downloaded from inside the app.
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: true
           prerelease: false
           includeUpdaterJson: true
