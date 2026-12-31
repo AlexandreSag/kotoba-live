@@ -86,7 +86,7 @@ M2M100-only cases (which are available through English).
 
 - Every file entry in `crates/kotoba-core/models_manifest.json` carries its HTTPS URL
   (pinned to a GitHub commit or Hugging Face revision), byte size and SHA-256 digest.
-- Downloads are streamed to `<pack>.part` files and resumed with HTTP `Range` requests.
+- Downloads are streamed to temporary `.part` files; an interrupted install resumes by skipping files that are already complete and match their digest.
 - After the last byte, each file is hashed (SHA-256). A mismatch discards the download and
   reports `checksum_mismatch`; the model is never activated on unverified bytes.
 - Gzip-compressed TinyASR files are inflated after verification.
@@ -107,8 +107,19 @@ models) — used by the CLI, tests and portable setups.
 ## Network activity
 
 The only outbound requests Kotoba Live ever performs are model downloads when you click
-**Download** in the Model manager. There is no telemetry, update check, analytics or cloud
-API. Fonts (Inter variable) are bundled in the application binary.
+**Download** in the Model manager (or **Install everything** in the quick setup). There is
+no telemetry, update check, analytics or cloud API. Fonts (Inter variable) are bundled in
+the application binary.
+
+- **Mirror fallback.** Translation packs are hosted on `huggingface.co`. When that host is
+  unreachable (connection reset during TLS, timeouts, HTTP errors), the downloader retries
+  the same immutable path on `hf-mirror.com`. Every file is still checked against the
+  manifest SHA-256, so a mirror cannot substitute content. `KOTOBA_HF_MIRROR` overrides the
+  mirror origin (an empty value disables it); `KOTOBA_HF_ENDPOINT` overrides the official
+  origin.
+- **Proxies.** `HTTPS_PROXY`, `HTTP_PROXY` and `ALL_PROXY` (HTTP or SOCKS5) are honoured
+  for downloads. On Windows, when none of these variables is set, the system proxy from
+  *Internet Settings* (the one VPN and proxy clients usually enable) is used automatically.
 
 ## Adding or updating a pack
 

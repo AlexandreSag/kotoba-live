@@ -494,11 +494,35 @@ impl ModelStore {
             }
         }
 
-        let agent = ureq::AgentBuilder::new()
+        let mut agent_builder = ureq::AgentBuilder::new()
             .timeout_connect(Duration::from_secs(20))
             .timeout_read(Duration::from_secs(60))
-            .user_agent(concat!("KotobaLive/", env!("CARGO_PKG_VERSION")))
-            .build();
+            .user_agent(concat!("KotobaLive/", env!("CARGO_PKG_VERSION")));
+        // Explicit proxy environment variables (ALL_PROXY / HTTPS_PROXY / HTTP_PROXY,
+        // honoured by ureq's `proxy-from-env` feature) take precedence; otherwise use
+        // the Windows system proxy when one is enabled.
+        let has_env_proxy = [
+            "ALL_PROXY",
+            "all_proxy",
+            "HTTPS_PROXY",
+            "https_proxy",
+            "HTTP_PROXY",
+            "http_proxy",
+        ]
+        .iter()
+        .any(|name| {
+            std::env::var_os(name)
+                .map(|value| !value.is_empty())
+                .unwrap_or(false)
+        });
+        if !has_env_proxy {
+            if let Some(proxy) = system_proxy_url() {
+                if let Ok(proxy) = ureq::Proxy::new(proxy) {
+                    agent_builder = agent_builder.proxy(proxy);
+                }
+            }
+        }
+        let agent = agent_builder.build();
 
         let started = Instant::now();
         let mut rate_mark = Instant::now();
@@ -539,101 +563,147 @@ impl ModelStore {
             let part = pack_dir.join(format!("dotfile-{}-{}.part", index, std::process::id()));
             let _ = fs::remove_file(&part);
 
-            // ---- Download -------------------------------------------------------------
-            let response = match agent.get(&f.url).call() {
-                Ok(r) => r,
-                Err(ureq::Error::Status(code, _)) => {
-                    let err = KotobaError::Download(format!("HTTP {code} for {}", f.url));
-                    return Err(fail_with(
-                        &mut on_progress,
+            // ---- Download (official host first, then mirror / proxy fallback) ----------
+            let candidates = download_candidates(&f.url);
+            let base_downloaded = downloaded;
+            let mut attempt_errors: Vec<String> = Vec::new();
+            let mut fetched = false;
+            for (attempt, candidate) in candidates.iter().enumerate() {
+                if attempt > 0 {
+                    // Reset the partial progress of the previous endpoint before retrying.
+                    downloaded = base_downloaded;
+                    rate_mark = Instant::now();
+                    rate_bytes = downloaded;
+                    on_progress(progress_update(
                         &pack.id,
                         downloaded,
                         total_bytes,
                         index,
                         file_count,
                         &f.path,
-                        err,
+                        0,
+                        None,
+                        DownloadState::Downloading,
+                        None,
                     ));
                 }
-                Err(e) => {
-                    let err = KotobaError::Download(format!("{e}"));
-                    return Err(fail_with(
-                        &mut on_progress,
-                        &pack.id,
-                        downloaded,
-                        total_bytes,
-                        index,
-                        file_count,
-                        &f.path,
-                        err,
-                    ));
-                }
-            };
-            let mut reader = response.into_reader();
-            let mut out = BufWriter::new(File::create(&part)?);
-            let mut hasher = Sha256::new();
-            let mut buf = vec![0u8; 128 * 1024];
-            let mut file_written: u64 = 0;
-            let mut last_emit = Instant::now();
-            let mut cancelled = false;
-            let result: std::io::Result<()> = (|| {
+                let _ = fs::remove_file(&part);
+                let response = match agent.get(candidate).call() {
+                    Ok(r) => r,
+                    Err(ureq::Error::Status(code, _)) => {
+                        attempt_errors.push(format!("HTTP {code} for {candidate}"));
+                        continue;
+                    }
+                    Err(e) => {
+                        attempt_errors.push(format!("{e}"));
+                        continue;
+                    }
+                };
+                let mut reader = response.into_reader();
+                let mut out = BufWriter::new(File::create(&part)?);
+                let mut hasher = Sha256::new();
+                let mut buf = vec![0u8; 128 * 1024];
+                let mut file_written: u64 = 0;
+                let mut last_emit = Instant::now();
+                let mut cancelled = false;
+                let mut stream_error: Option<String> = None;
                 loop {
                     if cancel.load(Ordering::Relaxed) {
                         cancelled = true;
-                        return Ok(());
-                    }
-                    let n = reader.read(&mut buf)?;
-                    if n == 0 {
                         break;
                     }
-                    hasher.update(&buf[..n]);
-                    out.write_all(&buf[..n])?;
-                    file_written += n as u64;
-                    downloaded += n as u64;
-                    if last_emit.elapsed() >= Duration::from_millis(120) {
-                        if rate_mark.elapsed() >= Duration::from_millis(500) {
-                            let elapsed = rate_mark.elapsed().as_secs_f64().max(0.001);
-                            let bps =
-                                ((downloaded.saturating_sub(rate_bytes)) as f64 / elapsed) as u64;
-                            rate_mark = Instant::now();
-                            rate_bytes = downloaded;
-                            let remaining = total_bytes.saturating_sub(downloaded);
-                            let eta = remaining.checked_div(bps);
-                            on_progress(progress_update(
-                                &pack.id,
-                                downloaded,
-                                total_bytes,
-                                index,
-                                file_count,
-                                &f.path,
-                                bps,
-                                eta,
-                                DownloadState::Downloading,
-                                None,
-                            ));
-                        } else {
-                            on_progress(progress_update(
-                                &pack.id,
-                                downloaded,
-                                total_bytes,
-                                index,
-                                file_count,
-                                &f.path,
-                                0,
-                                None,
-                                DownloadState::Downloading,
-                                None,
-                            ));
+                    match reader.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            hasher.update(&buf[..n]);
+                            if let Err(e) = out.write_all(&buf[..n]) {
+                                stream_error = Some(format!("{candidate}: {e}"));
+                                break;
+                            }
+                            file_written += n as u64;
+                            downloaded = base_downloaded + file_written;
+                            if last_emit.elapsed() >= Duration::from_millis(120) {
+                                if rate_mark.elapsed() >= Duration::from_millis(500) {
+                                    let elapsed = rate_mark.elapsed().as_secs_f64().max(0.001);
+                                    let bps = ((downloaded.saturating_sub(rate_bytes)) as f64
+                                        / elapsed)
+                                        as u64;
+                                    rate_mark = Instant::now();
+                                    rate_bytes = downloaded;
+                                    let remaining = total_bytes.saturating_sub(downloaded);
+                                    let eta = remaining.checked_div(bps);
+                                    on_progress(progress_update(
+                                        &pack.id,
+                                        downloaded,
+                                        total_bytes,
+                                        index,
+                                        file_count,
+                                        &f.path,
+                                        bps,
+                                        eta,
+                                        DownloadState::Downloading,
+                                        None,
+                                    ));
+                                } else {
+                                    on_progress(progress_update(
+                                        &pack.id,
+                                        downloaded,
+                                        total_bytes,
+                                        index,
+                                        file_count,
+                                        &f.path,
+                                        0,
+                                        None,
+                                        DownloadState::Downloading,
+                                        None,
+                                    ));
+                                }
+                                last_emit = Instant::now();
+                            }
                         }
-                        last_emit = Instant::now();
+                        Err(e) => {
+                            stream_error = Some(format!("{candidate}: {e}"));
+                            break;
+                        }
                     }
                 }
-                out.flush()?;
-                Ok(())
-            })();
-            drop(out);
-            if cancelled {
-                let _ = fs::remove_file(&part);
+                if !cancelled && stream_error.is_none() {
+                    if let Err(e) = out.flush() {
+                        stream_error = Some(format!("{candidate}: {e}"));
+                    }
+                }
+                drop(out);
+                if cancelled {
+                    let _ = fs::remove_file(&part);
+                    on_progress(progress_update(
+                        &pack.id,
+                        base_downloaded,
+                        total_bytes,
+                        index,
+                        file_count,
+                        &f.path,
+                        0,
+                        None,
+                        DownloadState::Cancelled,
+                        None,
+                    ));
+                    return Err(KotobaError::Cancelled);
+                }
+                if let Some(error) = stream_error {
+                    let _ = fs::remove_file(&part);
+                    attempt_errors.push(error);
+                    continue;
+                }
+                if file_written != f.size_bytes {
+                    let _ = fs::remove_file(&part);
+                    attempt_errors.push(format!(
+                        "size mismatch for {} from {candidate}: expected {} bytes, received {file_written}",
+                        f.path, f.size_bytes
+                    ));
+                    continue;
+                }
+
+                // ---- Verify -----------------------------------------------------------
                 on_progress(progress_update(
                     &pack.id,
                     downloaded,
@@ -643,64 +713,35 @@ impl ModelStore {
                     &f.path,
                     0,
                     None,
-                    DownloadState::Cancelled,
+                    DownloadState::Verifying,
                     None,
                 ));
-                return Err(KotobaError::Cancelled);
+                let actual = hex::encode(hasher.finalize());
+                if !actual.eq_ignore_ascii_case(&f.sha256) {
+                    let _ = fs::remove_file(&part);
+                    let err = KotobaError::Checksum {
+                        file: f.path.clone(),
+                        expected: f.sha256.clone(),
+                        actual,
+                    };
+                    return Err(fail_with(
+                        &mut on_progress,
+                        &pack.id,
+                        downloaded,
+                        total_bytes,
+                        index,
+                        file_count,
+                        &f.path,
+                        err,
+                    ));
+                }
+                fetched = true;
+                break;
             }
-            if let Err(io) = result {
+            if !fetched {
                 let _ = fs::remove_file(&part);
-                let err = KotobaError::Download(format!("{}: {io}", f.url));
-                return Err(fail_with(
-                    &mut on_progress,
-                    &pack.id,
-                    downloaded,
-                    total_bytes,
-                    index,
-                    file_count,
-                    &f.path,
-                    err,
-                ));
-            }
-            if file_written != f.size_bytes {
-                let _ = fs::remove_file(&part);
-                let err = KotobaError::Download(format!(
-                    "size mismatch for {}: expected {} bytes, received {file_written}",
-                    f.path, f.size_bytes
-                ));
-                return Err(fail_with(
-                    &mut on_progress,
-                    &pack.id,
-                    downloaded,
-                    total_bytes,
-                    index,
-                    file_count,
-                    &f.path,
-                    err,
-                ));
-            }
-
-            // ---- Verify ---------------------------------------------------------------
-            on_progress(progress_update(
-                &pack.id,
-                downloaded,
-                total_bytes,
-                index,
-                file_count,
-                &f.path,
-                0,
-                None,
-                DownloadState::Verifying,
-                None,
-            ));
-            let actual = hex::encode(hasher.finalize());
-            if !actual.eq_ignore_ascii_case(&f.sha256) {
-                let _ = fs::remove_file(&part);
-                let err = KotobaError::Checksum {
-                    file: f.path.clone(),
-                    expected: f.sha256.clone(),
-                    actual,
-                };
+                downloaded = base_downloaded;
+                let err = KotobaError::Download(attempt_errors.join(" | "));
                 return Err(fail_with(
                     &mut on_progress,
                     &pack.id,
@@ -815,6 +856,115 @@ impl ModelStore {
             fs::remove_dir_all(&dir)?;
         }
         Ok(())
+    }
+}
+
+const HF_ORIGIN: &str = "https://huggingface.co";
+const HF_MIRROR_ORIGIN: &str = "https://hf-mirror.com";
+
+/// Candidate URLs for a manifest file: the pinned URL first, then a Hugging Face
+/// mirror for packs hosted on `huggingface.co`. Every downloaded file is verified
+/// against the manifest SHA-256, so a mirror cannot substitute content.
+///
+/// `KOTOBA_HF_ENDPOINT` overrides the official origin and `KOTOBA_HF_MIRROR`
+/// overrides the mirror origin (an empty value disables the mirror).
+fn download_candidates_with(
+    url: &str,
+    endpoint: Option<&str>,
+    mirror: Option<&str>,
+) -> Vec<String> {
+    let Some(rest) = url.strip_prefix(HF_ORIGIN) else {
+        return vec![url.to_string()];
+    };
+    if !rest.starts_with('/') {
+        return vec![url.to_string()];
+    }
+    let trim = |value: &str| value.trim().trim_end_matches('/').to_string();
+    let primary = match endpoint.map(str::trim).filter(|value| !value.is_empty()) {
+        Some(origin) => format!("{}{rest}", trim(origin)),
+        None => url.to_string(),
+    };
+    let mut candidates = vec![primary];
+    let mirror_origin = mirror.map(trim).filter(|value| !value.is_empty());
+    if let Some(origin) = mirror_origin {
+        let candidate = format!("{origin}{rest}");
+        if !candidates.contains(&candidate) {
+            candidates.push(candidate);
+        }
+    }
+    candidates
+}
+
+/// Candidate URLs for a manifest file, reading mirror overrides from the environment.
+fn download_candidates(url: &str) -> Vec<String> {
+    let endpoint = std::env::var("KOTOBA_HF_ENDPOINT").ok();
+    let mirror = std::env::var("KOTOBA_HF_MIRROR").ok();
+    download_candidates_with(
+        url,
+        endpoint.as_deref(),
+        mirror.as_deref().or(Some(HF_MIRROR_ORIGIN)),
+    )
+}
+
+/// Read the Windows "Internet Settings" proxy (the setting VPN and proxy clients
+/// toggle system-wide). Environment variables take precedence over this value.
+#[cfg(windows)]
+fn system_proxy_url() -> Option<String> {
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
+    use winreg::RegKey;
+
+    let key = RegKey::predef(HKEY_CURRENT_USER)
+        .open_subkey_with_flags(
+            r"Software\Microsoft\Windows\CurrentVersion\Internet Settings",
+            KEY_READ,
+        )
+        .ok()?;
+    let enabled: u32 = key.get_value("ProxyEnable").unwrap_or(0);
+    if enabled == 0 {
+        return None;
+    }
+    let raw: String = key.get_value("ProxyServer").ok()?;
+    parse_windows_proxy(&raw)
+}
+
+#[cfg(not(windows))]
+fn system_proxy_url() -> Option<String> {
+    None
+}
+
+/// Normalise a Windows `ProxyServer` value: either `host:port` or a per-protocol
+/// list such as `http=host:port;https=host:port;socks=host:port`.
+#[cfg_attr(not(windows), allow(dead_code))]
+fn parse_windows_proxy(raw: &str) -> Option<String> {
+    let raw = raw.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let entry = |scheme: &str| -> Option<String> {
+        raw.split(';').find_map(|part| {
+            let (name, value) = part.split_once('=')?;
+            if name.trim().eq_ignore_ascii_case(scheme) && !value.trim().is_empty() {
+                Some(value.trim().to_string())
+            } else {
+                None
+            }
+        })
+    };
+    let (value, default_scheme) = if raw.contains('=') {
+        if let Some(value) = entry("https") {
+            (value, "http://")
+        } else if let Some(value) = entry("http") {
+            (value, "http://")
+        } else {
+            (entry("socks")?, "socks5://")
+        }
+    } else {
+        (raw.to_string(), "http://")
+    };
+    if value.contains("://") {
+        Some(value)
+    } else {
+        Some(format!("{default_scheme}{value}"))
     }
 }
 
@@ -1050,5 +1200,78 @@ mod tests {
             store.candidate_languages(),
             vec!["ja", "ja-Hira", "ja-Kana"]
         );
+    }
+
+    #[test]
+    fn download_candidates_prefer_official_and_fall_back_to_mirror() {
+        let url = "https://huggingface.co/onnx-community/opus-mt-en-fr/resolve/abc/tokenizer.json";
+        let candidates = download_candidates_with(url, None, Some("https://hf-mirror.com/"));
+        assert_eq!(
+            candidates,
+            vec![
+                url.to_string(),
+                "https://hf-mirror.com/onnx-community/opus-mt-en-fr/resolve/abc/tokenizer.json"
+                    .to_string(),
+            ]
+        );
+        // Non-Hugging Face URLs are never rewritten.
+        let gh = "https://raw.githubusercontent.com/dkaraush/tinyasr/x/models/fr-de.tzf.gz";
+        assert_eq!(
+            download_candidates_with(gh, None, Some("https://hf-mirror.com")),
+            vec![gh.to_string()]
+        );
+        // An empty mirror (or one identical to the primary) is skipped.
+        assert_eq!(
+            download_candidates_with(url, None, Some("")),
+            vec![url.to_string()]
+        );
+        assert_eq!(
+            download_candidates_with(url, Some("https://hf.example"), Some("https://hf.example/")),
+            vec![
+                "https://hf.example/onnx-community/opus-mt-en-fr/resolve/abc/tokenizer.json"
+                    .to_string()
+            ]
+        );
+        // Endpoint override rewrites the primary and keeps the mirror as fallback.
+        let candidates = download_candidates_with(
+            url,
+            Some("http://127.0.0.1:1/"),
+            Some("https://hf-mirror.com"),
+        );
+        assert_eq!(
+            candidates[0],
+            "http://127.0.0.1:1/onnx-community/opus-mt-en-fr/resolve/abc/tokenizer.json"
+        );
+        assert_eq!(
+            candidates[1],
+            "https://hf-mirror.com/onnx-community/opus-mt-en-fr/resolve/abc/tokenizer.json"
+        );
+    }
+
+    #[test]
+    fn parses_windows_system_proxy_values() {
+        assert_eq!(
+            parse_windows_proxy("127.0.0.1:7890").as_deref(),
+            Some("http://127.0.0.1:7890")
+        );
+        assert_eq!(
+            parse_windows_proxy("http=127.0.0.1:8080;https=127.0.0.1:8443;socks=127.0.0.1:1080")
+                .as_deref(),
+            Some("http://127.0.0.1:8443")
+        );
+        assert_eq!(
+            parse_windows_proxy("http=127.0.0.1:8080").as_deref(),
+            Some("http://127.0.0.1:8080")
+        );
+        assert_eq!(
+            parse_windows_proxy("socks=127.0.0.1:1080").as_deref(),
+            Some("socks5://127.0.0.1:1080")
+        );
+        assert_eq!(
+            parse_windows_proxy("https=http://proxy.local:3128").as_deref(),
+            Some("http://proxy.local:3128")
+        );
+        assert_eq!(parse_windows_proxy("   "), None);
+        assert_eq!(parse_windows_proxy("ftp=127.0.0.1:21"), None);
     }
 }
