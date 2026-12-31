@@ -49,7 +49,12 @@ function cargoTargetDirectory() {
     console.error(result.stderr || "[kotoba] cargo metadata failed");
     process.exit(1);
   }
-  return JSON.parse(result.stdout).targetDirectory;
+  const metadata = JSON.parse(result.stdout);
+  if (typeof metadata.target_directory !== "string") {
+    console.error("[kotoba] cargo metadata did not report a target_directory");
+    process.exit(1);
+  }
+  return metadata.target_directory;
 }
 
 function stageOrtRuntimeForWindows() {
