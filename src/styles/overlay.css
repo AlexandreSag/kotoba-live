@@ -1,0 +1,135 @@
+/* ==========================================================================
+   Transparent always-on-top subtitle overlay
+   ========================================================================== */
+
+html.overlay-document,
+html.overlay-document body,
+html.overlay-document #root {
+  background: transparent !important;
+  overflow: hidden;
+  width: 100%;
+  height: 100%;
+  user-select: none;
+}
+
+.overlay-root {
+  width: 100vw;
+  height: 100vh;
+  position: relative;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  cursor: default;
+}
+
+.overlay-root.is-locked {
+  cursor: default;
+}
+
+.overlay-stage {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  position: relative;
+}
+
+.overlay-hint {
+  position: absolute;
+  top: 2px;
+  left: 50%;
+  transform: translate(-50%, -4px);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 24px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: rgba(22, 19, 16, 0.72);
+  color: rgba(255, 248, 238, 0.88);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 500;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 180ms ease, transform 180ms ease;
+  pointer-events: none;
+  backdrop-filter: blur(10px);
+  z-index: 10;
+}
+
+.overlay-root:hover .overlay-hint,
+.overlay-hint.is-visible {
+  opacity: 1;
+  transform: translate(-50%, 0);
+}
+
+.overlay-status {
+  position: absolute;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  background: rgba(20, 17, 14, 0.74);
+  border: 1px solid rgba(255, 246, 232, 0.12);
+  color: rgba(255, 246, 232, 0.92);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  backdrop-filter: blur(12px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  white-space: nowrap;
+}
+
+.overlay-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #f06848;
+  box-shadow: 0 0 0 3px rgba(240, 104, 72, 0.25);
+  animation: pulse-soft 1.6s ease-in-out infinite;
+}
+
+.overlay-cue {
+  display: flex;
+  flex-direction: column;
+  animation: cue-in 220ms var(--ease-out);
+}
+
+@keyframes cue-in {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.overlay-preview-tag {
+  position: absolute;
+  top: 2px;
+  right: 6px;
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.62);
+  background: rgba(15, 13, 11, 0.42);
+  padding: 2px 7px;
+  border-radius: 999px;
+  backdrop-filter: blur(6px);
+  pointer-events: none;
+}
+
+/* In-app fake overlay preview (settings) */
+.preview-overlay-inner .overlay-cue {
+  width: 100%;
+  height: 100%;
+}

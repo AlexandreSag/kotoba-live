@@ -1,0 +1,770 @@
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { api } from "../lib/api";
+import { describeError, normalizeError } from "../lib/errors";
+import { baseLanguage, uid } from "../lib/format";
+import { translate } from "../i18n";
+import type {
+  ApiError,
+  AppInfo,
+  AppSettings,
+  Bootstrap,
+  DeviceLists,
+  DownloadProgress,
+  FontChoice,
+  HistoryStats,
+  LanguageEntry,
+  LiveSnapshot,
+  LiveStartRequest,
+  ModelStatus,
+  OverlayState,
+  Route,
+  SettingsUpdateResult,
+  TestFlags,
+  Transcript,
+  UiLanguage,
+} from "../lib/types";
+
+export interface Toast {
+  id: string;
+  kind: "success" | "error" | "info";
+  message: string;
+}
+
+const EMPTY_DEVICES: DeviceLists = { microphones: [], system: [] };
+const ROUTES: Route[] = ["live", "import", "editor", "history", "models", "settings"];
+
+const FALLBACK_INFO: AppInfo = {
+  version: "0.1.0",
+  os: "linux",
+  arch: "x86_64",
+  dataDir: "",
+  modelsDir: "",
+  recordingsDir: "",
+  ffmpeg: null,
+  ffmpegError: null,
+  translation: { gpuBackend: null, cpuThreads: 0, runtime: "" },
+  gpuBackend: null,
+};
+
+const FALLBACK_STATS: HistoryStats = { total: 0, totalDurationMs: 0, liveSessions: 0, fileTranscripts: 0 };
+
+export interface AppContextValue {
+  ready: boolean;
+  fatal: ApiError | null;
+  retryBootstrap: () => void;
+  info: AppInfo;
+  settings: AppSettings;
+  languages: LanguageEntry[];
+  fonts: FontChoice[];
+  models: ModelStatus[];
+  devices: DeviceLists;
+  live: LiveSnapshot;
+  overlay: OverlayState;
+  historyStats: HistoryStats;
+  route: Route;
+  navigate: (route: Route) => void;
+  updateSettings: (updater: (prev: AppSettings) => AppSettings) => void;
+  saveSettingsNow: (updater: (prev: AppSettings) => AppSettings) => Promise<void>;
+  installModel: (packId: string) => Promise<void>;
+  cancelModel: (packId: string) => void;
+  removeModel: (packId: string) => Promise<void>;
+  refreshModels: () => Promise<void>;
+  refreshHistoryStats: () => Promise<void>;
+  refreshDevices: () => Promise<void>;
+  startLive: (request: LiveStartRequest) => Promise<LiveSnapshot>;
+  stopLive: () => Promise<void>;
+  setOverlayVisible: (visible: boolean) => Promise<void>;
+  setOverlayClickThrough: (enabled: boolean) => Promise<void>;
+  resetOverlayPosition: () => Promise<void>;
+  editor: Transcript | null;
+  editorDirty: boolean;
+  openInEditor: (transcript: Transcript) => void;
+  updateEditor: (updater: (prev: Transcript) => Transcript, dirty?: boolean) => void;
+  setEditorDirty: (dirty: boolean) => void;
+  closeEditor: () => void;
+  toasts: Toast[];
+  toast: (kind: Toast["kind"], message: string) => void;
+  dismissToast: (id: string) => void;
+  t: (key: string, vars?: Record<string, string | number>) => string;
+  translationLanguages: string[];
+  locale: UiLanguage;
+  modelLabel: (packId: string) => string;
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+export function useApp(): AppContextValue {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error("useApp must be used inside AppProvider");
+  return ctx;
+}
+
+function liveRequestFromSettings(settings: AppSettings): LiveStartRequest {
+  const l = settings.live;
+  return {
+    source: l.source,
+    device: l.inputDevice && l.inputDevice.trim() ? l.inputDevice : null,
+    language: l.language || "auto",
+    targetLanguage: l.targetLanguage || "none",
+    bilingual: l.bilingual,
+    partialTranslation: l.partialTranslation,
+    beam: l.beam,
+    threads: l.threads,
+  };
+}
+
+/** Build the display name of a model pack in the current interface language. */
+export function modelDisplayName(pack: ModelStatus["pack"], lang: UiLanguage, languages: LanguageEntry[]): string {
+  if (pack.category === "engine") {
+    return translate(lang, `models.engine.${pack.id.replace(/^engine-/, "")}.name`);
+  }
+  if (pack.category === "asr") {
+    const names = pack.languages.map((code) => {
+      const base = baseLanguage(code);
+      const entry = languages.find((l) => l.code.toLowerCase() === base || l.code.toLowerCase() === code.toLowerCase());
+      return entry ? entry[lang] : code.toUpperCase();
+    });
+    const unique = Array.from(new Set(names));
+    const shown = unique.slice(0, 3);
+    const extra = unique.length - shown.length;
+    return `${shown.join(" · ")}${extra > 0 ? ` +${extra}` : ""}`;
+  }
+  const src = pack.sourceLanguage || "";
+  const tgt = pack.targetLanguage || "";
+  const nameOf = (code: string) => {
+    const entry = languages.find((l) => l.code.toLowerCase() === baseLanguage(code));
+    return entry ? entry[lang] : code.toUpperCase();
+  };
+  if (pack.engine === "m2m100") {
+    return `${nameOf(src)} → ${nameOf(tgt)} · M2M100`;
+  }
+  return `${nameOf(src)} → ${nameOf(tgt)}`;
+}
+
+export function AppProvider({ children, overlayMode = false }: { children: ReactNode; overlayMode?: boolean }) {
+  const [ready, setReady] = useState(false);
+  const [fatal, setFatal] = useState<ApiError | null>(null);
+  const [bootNonce, setBootNonce] = useState(0);
+  const [info, setInfo] = useState<AppInfo>(FALLBACK_INFO);
+  const [settings, setSettingsState] = useState<AppSettings | null>(null);
+  const [languages, setLanguages] = useState<LanguageEntry[]>([]);
+  const [fonts, setFonts] = useState<FontChoice[]>([]);
+  const [models, setModelsState] = useState<ModelStatus[]>([]);
+  const [devices, setDevices] = useState<DeviceLists>(EMPTY_DEVICES);
+  const [live, setLive] = useState<LiveSnapshot | null>(null);
+  const [overlay, setOverlay] = useState<OverlayState>({ visible: false, clickThrough: false });
+  const [historyStats, setHistoryStats] = useState<HistoryStats>(FALLBACK_STATS);
+  const [route, setRoute] = useState<Route>("live");
+  const [editor, setEditor] = useState<Transcript | null>(null);
+  const [editorDirty, setEditorDirtyState] = useState(false);
+  const [toasts, setToasts] = useState<Toast[]>([]);
+  const [testFlags, setTestFlags] = useState<TestFlags>({ liveTestAudio: false, autostartLive: false });
+  const [translationLanguages, setTranslationLanguages] = useState<string[]>([]);
+  const [bootSettings, setBootSettings] = useState<AppSettings | null>(null);
+
+  const settingsRef = useRef<AppSettings | null>(null);
+  const languagesRef = useRef<LanguageEntry[]>([]);
+  languagesRef.current = languages;
+  const modelsRef = useRef<ModelStatus[]>([]);
+  const saveTimerRef = useRef<number | null>(null);
+  const pendingSaveRef = useRef<AppSettings | null>(null);
+  const savingRef = useRef(false);
+  const autostartRef = useRef(false);
+  const overlayModeRef = useRef(overlayMode);
+  overlayModeRef.current = overlayMode;
+
+  const t = useCallback((key: string, vars?: Record<string, string | number>) => {
+    return translate(settingsRef.current?.uiLanguage || "fr", key, vars);
+  }, []);
+
+  const toast = useCallback((kind: Toast["kind"], message: string) => {
+    const id = uid();
+    setToasts((prev) => [...prev.slice(-3), { id, kind, message }]);
+    window.setTimeout(() => {
+      setToasts((prev) => prev.filter((item) => item.id !== id));
+    }, 4200);
+  }, []);
+
+  const dismissToast = useCallback((id: string) => {
+    setToasts((prev) => prev.filter((item) => item.id !== id));
+  }, []);
+
+  const setSettings = useCallback((next: AppSettings) => {
+    settingsRef.current = next;
+    setSettingsState(next);
+  }, []);
+
+  const setModels = useCallback((updater: (prev: ModelStatus[]) => ModelStatus[]) => {
+    setModelsState((prev) => {
+      const next = updater(prev);
+      modelsRef.current = next;
+      return next;
+    });
+  }, []);
+
+  const refreshModels = useCallback(async () => {
+    try {
+      const list = await api.modelsList();
+      modelsRef.current = list;
+      setModelsState(list);
+    } catch {
+      /* non-fatal */
+    }
+  }, []);
+
+  const refreshHistoryStats = useCallback(async () => {
+    try {
+      setHistoryStats(await api.historyStats());
+    } catch {
+      /* non-fatal */
+    }
+  }, []);
+
+  const refreshDevices = useCallback(async () => {
+    try {
+      setDevices(await api.audioListDevices());
+    } catch {
+      /* non-fatal */
+    }
+  }, []);
+
+  /* ---------------------------------------------------------------- bootstrap */
+  useEffect(() => {
+    let cancelled = false;
+    setFatal(null);
+    api
+      .bootstrap()
+      .then((boot: Bootstrap) => {
+        if (cancelled) return;
+        settingsRef.current = boot.settings;
+        setSettingsState(boot.settings);
+        setInfo(boot.info);
+        setLanguages(boot.languages);
+        setFonts(boot.fonts);
+        modelsRef.current = boot.models;
+        setModelsState(boot.models);
+        setDevices(boot.devices);
+        setLive(boot.live);
+        setOverlay(boot.overlay);
+        setHistoryStats(boot.historyStats);
+        setTestFlags(boot.testFlags);
+        setTranslationLanguages(boot.translationLanguages);
+        setBootSettings(boot.settings);
+        if (!overlayMode && boot.startRoute && (ROUTES as string[]).includes(boot.startRoute)) {
+          setRoute(boot.startRoute as Route);
+        }
+        setReady(true);
+      })
+      .catch((err) => {
+        if (cancelled) return;
+        setFatal(normalizeError(err));
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [bootNonce, overlayMode]);
+
+  const retryBootstrap = useCallback(() => {
+    setReady(false);
+    setBootNonce((n) => n + 1);
+  }, []);
+
+  /* ------------------------------------------------------------- theme + lang */
+  useEffect(() => {
+    if (!settings) return;
+    const root = document.documentElement;
+    const apply = () => {
+      let mode = settings.theme;
+      if (mode === "system") {
+        mode = window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+      }
+      root.dataset.theme = mode;
+    };
+    apply();
+    root.lang = settings.uiLanguage;
+    if (settings.theme === "system") {
+      const mq = window.matchMedia("(prefers-color-scheme: dark)");
+      mq.addEventListener("change", apply);
+      return () => mq.removeEventListener("change", apply);
+    }
+  }, [settings]);
+
+  /* ------------------------------------------------------------ settings sync */
+  const flushSettings = useCallback(async () => {
+    if (savingRef.current) return;
+    const pending = pendingSaveRef.current;
+    if (!pending) return;
+    pendingSaveRef.current = null;
+    savingRef.current = true;
+    try {
+      const res: SettingsUpdateResult = await api.settingsUpdate(pending);
+      if (!pendingSaveRef.current) {
+        // No newer edits while saving: adopt the sanitized server version.
+        if (res.settings.uiLanguage !== settingsRef.current?.uiLanguage || res.settings.theme !== settingsRef.current?.theme) {
+          setSettings(res.settings);
+        } else {
+          settingsRef.current = res.settings;
+          setSettingsState(res.settings);
+        }
+      }
+      for (const warning of res.warnings) {
+        toast("info", warning);
+      }
+    } catch (err) {
+      const desc = describeError(err, t);
+      toast("error", `${desc.title} — ${desc.message}`);
+      try {
+        const fresh = await api.settingsGet();
+        setSettings(fresh);
+      } catch {
+        /* ignore */
+      }
+    } finally {
+      savingRef.current = false;
+      if (pendingSaveRef.current) {
+        void flushSettings();
+      }
+    }
+  }, [setSettings, t, toast]);
+
+  const updateSettings = useCallback(
+    (updater: (prev: AppSettings) => AppSettings) => {
+      const prev = settingsRef.current;
+      if (!prev) return;
+      const next = updater(prev);
+      setSettings(next);
+      pendingSaveRef.current = next;
+      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = window.setTimeout(() => {
+        saveTimerRef.current = null;
+        void flushSettings();
+      }, 260);
+    },
+    [flushSettings, setSettings],
+  );
+
+  const saveSettingsNow = useCallback(
+    async (updater: (prev: AppSettings) => AppSettings) => {
+      const prev = settingsRef.current;
+      if (!prev) return;
+      const next = updater(prev);
+      setSettings(next);
+      pendingSaveRef.current = next;
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      await flushSettings();
+    },
+    [flushSettings, setSettings],
+  );
+
+  /* --------------------------------------------------------------- live actions */
+  const startLive = useCallback(async (request: LiveStartRequest) => {
+    const snap = await api.liveStart(request);
+    setLive(snap);
+    return snap;
+  }, []);
+
+  const stopLive = useCallback(async () => {
+    await api.liveStop();
+  }, []);
+
+  const setOverlayVisible = useCallback(
+    async (visible: boolean) => {
+      setOverlay((prev) => ({ ...prev, visible }));
+      try {
+        await api.overlaySetVisible(visible);
+      } catch (err) {
+        setOverlay((prev) => ({ ...prev, visible: !visible }));
+        const desc = describeError(err, t);
+        toast("error", `${desc.title} — ${desc.message}`);
+      }
+    },
+    [t, toast],
+  );
+
+  const setOverlayClickThrough = useCallback(
+    async (enabled: boolean) => {
+      setOverlay((prev) => ({ ...prev, clickThrough: enabled }));
+      // Keep settings in sync locally for immediate UI response.
+      const prevSettings = settingsRef.current;
+      if (prevSettings && prevSettings.overlayClickThrough !== enabled) {
+        setSettings({ ...prevSettings, overlayClickThrough: enabled });
+      }
+      try {
+        await api.overlaySetClickThrough(enabled);
+      } catch (err) {
+        setOverlay((prev) => ({ ...prev, clickThrough: !enabled }));
+        if (prevSettings) setSettings(prevSettings);
+        const desc = describeError(err, t);
+        toast("error", `${desc.title} — ${desc.message}`);
+      }
+    },
+    [setSettings, t, toast],
+  );
+
+  const resetOverlayPosition = useCallback(async () => {
+    try {
+      await api.overlayResetPosition();
+    } catch (err) {
+      const desc = describeError(err, t);
+      toast("error", `${desc.title} — ${desc.message}`);
+    }
+  }, [t, toast]);
+
+  /* ------------------------------------------------------------- model actions */
+  const installModel = useCallback(
+    async (packId: string) => {
+      setModels((prev) =>
+        prev.map((m) =>
+          m.pack.id === packId
+            ? {
+                ...m,
+                progress: {
+                  packId,
+                  downloadedBytes: 0,
+                  totalBytes: m.pack.files.reduce((acc, f) => acc + f.sizeBytes, 0),
+                  percent: 0,
+                  fileIndex: 0,
+                  fileCount: m.pack.files.length,
+                  currentFile: m.pack.files[0]?.path || "",
+                  bytesPerSec: 0,
+                  etaSecs: null,
+                  state: "downloading",
+                  error: null,
+                },
+              }
+            : m,
+        ),
+      );
+      try {
+        await api.modelInstall(packId);
+      } catch (err) {
+        const desc = describeError(err, t);
+        toast("error", `${desc.title} — ${desc.message}`);
+        setModels((prev) => prev.map((m) => (m.pack.id === packId ? { ...m, progress: null } : m)));
+      }
+    },
+    [setModels, t, toast],
+  );
+
+  const cancelModel = useCallback((packId: string) => {
+    void api.modelCancel(packId).catch(() => {});
+  }, []);
+
+  const removeModel = useCallback(
+    async (packId: string) => {
+      try {
+        await api.modelRemove(packId);
+        await refreshModels();
+        const label = (() => {
+          const pack = modelsRef.current.find((m) => m.pack.id === packId)?.pack;
+          return pack ? modelDisplayName(pack, settingsRef.current?.uiLanguage || "fr", languagesRef.current) : packId;
+        })();
+        toast("success", t("models.toast.removed", { name: label }));
+      } catch (err) {
+        const desc = describeError(err, t);
+        toast("error", `${desc.title} — ${desc.message}`);
+      }
+    },
+    [refreshModels, t, toast],
+  );
+
+  /* ------------------------------------------------------------ event listeners */
+  useEffect(() => {
+    if (!ready) return;
+    const unlisteners: UnlistenFn[] = [];
+    let disposed = false;
+    const track = (p: Promise<UnlistenFn>) => {
+      p.then((un) => {
+        if (disposed) un();
+        else unlisteners.push(un);
+      }).catch(() => {});
+    };
+
+    track(
+      listen<LiveSnapshot>("live://snapshot", (e) => {
+        setLive(e.payload);
+      }),
+    );
+    track(
+      listen<Transcript>("live://finished", () => {
+        void refreshHistoryStats();
+        if (!overlayModeRef.current) {
+          void refreshModels();
+        }
+      }),
+    );
+    track(
+      listen<OverlayState>("overlay://state", (e) => {
+        setOverlay(e.payload);
+      }),
+    );
+    track(
+      listen<AppSettings>("settings://changed", (e) => {
+        // Ignore echoes while the user is actively editing.
+        if (pendingSaveRef.current || saveTimerRef.current) return;
+        const next = e.payload;
+        const prev = settingsRef.current;
+        if (prev && JSON.stringify(prev) === JSON.stringify(next)) return;
+        setSettings(next);
+      }),
+    );
+    track(
+      listen<DownloadProgress>("model://progress", (e) => {
+        const p = e.payload;
+        setModels((prev) =>
+          prev.map((m) => {
+            if (m.pack.id !== p.packId) return m;
+            return {
+              ...m,
+              installed: p.state === "installed" ? true : m.installed,
+              progress: p.state === "installed" ? null : p,
+            };
+          }),
+        );
+        if (p.state === "installed" || p.state === "failed" || p.state === "cancelled") {
+          const model = modelsRef.current.find((m) => m.pack.id === p.packId);
+          const lang = settingsRef.current?.uiLanguage || "fr";
+          const name = model ? modelDisplayName(model.pack, lang, languagesRef.current) : p.packId;
+          if (overlayModeRef.current) return;
+          if (p.state === "installed") {
+            toast("success", translate(lang, "models.toast.installed", { name }));
+            void refreshModels();
+          } else if (p.state === "failed") {
+            const detail = p.error ? ` — ${p.error}` : "";
+            toast("error", translate(lang, "models.toast.failed") + detail);
+          } else {
+            toast("info", translate(lang, "models.toast.cancelled"));
+          }
+        }
+      }),
+    );
+    track(
+      listen<ModelStatus[]>("models://changed", (e) => {
+        modelsRef.current = e.payload;
+        setModelsState(e.payload);
+      }),
+    );
+    track(
+      listen<ApiError>("shortcut://error", (e) => {
+        if (overlayModeRef.current) return;
+        const lang = settingsRef.current?.uiLanguage || "fr";
+        const desc = describeError(e.payload, (key, vars) => translate(lang, key, vars));
+        toast("error", `${desc.title} — ${desc.message}`);
+      }),
+    );
+
+    return () => {
+      disposed = true;
+      unlisteners.forEach((un) => {
+        try {
+          un();
+        } catch {
+          /* ignore */
+        }
+      });
+    };
+  }, [ready, refreshHistoryStats, refreshModels, setModels, setSettings, toast]);
+
+  /* ---------------------------------------------------------- autostart (tests) */
+  useEffect(() => {
+    if (!ready || overlayMode || autostartRef.current) return;
+    if (testFlags.autostartLive && bootSettings) {
+      autostartRef.current = true;
+      const request = liveRequestFromSettings(bootSettings);
+      window.setTimeout(() => {
+        void startLive(request).catch((err) => {
+          const desc = describeError(err, t);
+          toast("error", `${desc.title} — ${desc.message}`);
+        });
+      }, 350);
+    }
+  }, [ready, overlayMode, testFlags.autostartLive, bootSettings, startLive, t, toast]);
+
+  /* ----------------------------------------------------------------- navigation */
+  const navigate = useCallback((next: Route) => {
+    setRoute(next);
+  }, []);
+
+  const openInEditor = useCallback((transcript: Transcript) => {
+    setEditor(transcript);
+    setEditorDirtyState(false);
+    setRoute("editor");
+  }, []);
+
+  const updateEditor = useCallback((updater: (prev: Transcript) => Transcript, dirty = true) => {
+    setEditor((prev) => (prev ? updater(prev) : prev));
+    if (dirty) setEditorDirtyState(true);
+  }, []);
+
+  const setEditorDirty = useCallback((dirty: boolean) => {
+    setEditorDirtyState(dirty);
+  }, []);
+
+  const closeEditor = useCallback(() => {
+    setEditor(null);
+    setEditorDirtyState(false);
+  }, []);
+
+  const modelLabel = useCallback(
+    (packId: string) => {
+      const model = modelsRef.current.find((m) => m.pack.id === packId);
+      if (!model) return packId;
+      return modelDisplayName(model.pack, settingsRef.current?.uiLanguage || "fr", languagesRef.current);
+    },
+    [],
+  );
+
+  const value = useMemo<AppContextValue | null>(() => {
+    if (!settings || !live) return null;
+    return {
+      ready,
+      fatal,
+      retryBootstrap,
+      info,
+      settings,
+      languages,
+      fonts,
+      models,
+      devices,
+      live,
+      overlay,
+      historyStats,
+      route,
+      navigate,
+      updateSettings,
+      saveSettingsNow,
+      installModel,
+      cancelModel,
+      removeModel,
+      refreshModels,
+      refreshHistoryStats,
+      refreshDevices,
+      startLive,
+      stopLive,
+      setOverlayVisible,
+      setOverlayClickThrough,
+      resetOverlayPosition,
+      editor,
+      editorDirty,
+      openInEditor,
+      updateEditor,
+      setEditorDirty,
+      closeEditor,
+      toasts,
+      toast,
+      dismissToast,
+      t,
+      translationLanguages,
+      locale: settings.uiLanguage,
+      modelLabel,
+    };
+  }, [
+    ready,
+    fatal,
+    retryBootstrap,
+    info,
+    settings,
+    languages,
+    fonts,
+    models,
+    devices,
+    live,
+    overlay,
+    historyStats,
+    route,
+    navigate,
+    updateSettings,
+    saveSettingsNow,
+    installModel,
+    cancelModel,
+    removeModel,
+    refreshModels,
+    refreshHistoryStats,
+    refreshDevices,
+    startLive,
+    stopLive,
+    setOverlayVisible,
+    setOverlayClickThrough,
+    resetOverlayPosition,
+    editor,
+    editorDirty,
+    openInEditor,
+    updateEditor,
+    setEditorDirty,
+    closeEditor,
+    toasts,
+    toast,
+    dismissToast,
+    t,
+    translationLanguages,
+    modelLabel,
+  ]);
+
+  if (!value) {
+    return <SplashScreen fatal={fatal} onRetry={retryBootstrap} />;
+  }
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+}
+
+function SplashScreen({ fatal, onRetry }: { fatal: ApiError | null; onRetry: () => void }) {
+  return (
+    <div
+      style={{
+        height: "100vh",
+        display: "flex",
+        flexDirection: "column",
+        alignItems: "center",
+        justifyContent: "center",
+        gap: 14,
+        padding: 32,
+        textAlign: "center",
+      }}
+    >
+      <div
+        style={{
+          width: 52,
+          height: 52,
+          borderRadius: 15,
+          background: "linear-gradient(145deg, #e25a3b, #b8381e)",
+          color: "#fff8f2",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "center",
+          boxShadow: "0 12px 32px -12px rgba(184,56,30,.55)",
+        }}
+      >
+        <svg width="27" height="27" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <path d="M4 6.5C4 5.12 5.12 4 6.5 4h11C18.88 4 20 5.12 20 6.5v8c0 1.38-1.12 2.5-2.5 2.5H11l-4.2 3.15c-.66.5-1.6.02-1.6-.8V17H6.5C5.12 17 4 15.88 4 14.5v-8Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
+          <path d="M8.2 9.2h7.6M8.2 12.2h4.6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
+        </svg>
+      </div>
+      <div style={{ fontFamily: "var(--font-display)", fontSize: 22, fontWeight: 600 }}>Kotoba Live</div>
+      {fatal ? (
+        <>
+          <div style={{ fontSize: 13, color: "var(--muted)", maxWidth: 380, lineHeight: 1.55 }}>
+            {fatal.code === "internal" && fatal.message ? fatal.message : `${fatal.code}: ${fatal.message}`}
+          </div>
+          <button type="button" className="btn btn-secondary" onClick={onRetry}>
+            {translate("fr", "common.retry")}
+          </button>
+        </>
+      ) : (
+        <div style={{ fontSize: 12.5, color: "var(--muted)" }}>{translate("fr", "common.loading")}</div>
+      )}
+    </div>
+  );
+}
