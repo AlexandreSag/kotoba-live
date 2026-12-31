@@ -11,7 +11,7 @@ network completely disconnected.
 | ------------- | ----: | -------------: | ------------ | ---------------- | --------------------------------- |
 | Engine        |     3 |        6.5 MB  | 0.7–3.9 MB   | TinyASR / ONNX   | MIT, Apache-2.0                   |
 | Speech (ASR)  |    38 |       1.35 GB  | 30–40 MB     | TinyASR v10 INT4 | Apache-2.0                        |
-| Translation   |    12 |       2.67 GB  | 112–640 MB   | ONNX Runtime     | CC-BY-4.0 (11), CC-BY-NC-4.0 (1)  |
+| Translation   |    12 |       2.67 GB  | 112–640 MB   | ONNX Runtime     | Apache-2.0 (5), Apache-2.0 · CC-BY-4.0 (6), CC-BY-NC-4.0 (1) |
 | **Total**     | **53**| **4.03 GB**    |              |                  |                                   |
 
 You normally install **3 engine files + one or two speech packs + one or two translation
@@ -49,18 +49,18 @@ kernels; no GPU is needed for recognition.
 
 | Pack        | Direction   | Engine       | Size    | Licence      | Upstream                                              |
 | ----------- | ----------- | ------------ | ------- | ------------ | ----------------------------------------------------- |
-| `tr-fr-en`  | French → EN | OPUS-MT      | 235 MB  | CC-BY-4.0    | Helsinki-NLP/opus-mt-fr-en (ONNX, quantised)           |
-| `tr-en-fr`  | EN → French | OPUS-MT      | 235 MB  | CC-BY-4.0    | Helsinki-NLP/opus-mt-en-fr                             |
-| `tr-ja-en`  | JA → EN     | OPUS-MT      | 239 MB  | CC-BY-4.0    | Helsinki-NLP/opus-mt-ja-en                             |
-| `tr-en-ja`  | EN → JA     | **M2M100**   | 640 MB  | CC-BY-NC-4.0 | Xenova/m2m100_418M (quantised)                         |
-| `tr-en-es`  | EN → ES     | OPUS-MT      | 119 MB  | CC-BY-4.0    | Helsinki-NLP/opus-mt-en-es                             |
-| `tr-es-en`  | ES → EN     | OPUS-MT      | 119 MB  | CC-BY-4.0    | Helsinki-NLP/opus-mt-es-en                             |
-| `tr-en-de`  | EN → DE     | OPUS-MT      | 230 MB  | CC-BY-4.0    | Helsinki-NLP/opus-mt-en-de                             |
-| `tr-de-en`  | DE → EN     | OPUS-MT      | 112 MB  | CC-BY-4.0    | Helsinki-NLP/opus-mt-de-en                             |
-| `tr-en-zh`  | EN → ZH     | OPUS-MT      | 120 MB  | CC-BY-4.0    | Helsinki-NLP/opus-mt-en-zh                             |
-| `tr-zh-en`  | ZH → EN     | OPUS-MT      | 253 MB  | CC-BY-4.0    | Helsinki-NLP/opus-mt-zh-en                             |
-| `tr-en-ru`  | EN → RU     | OPUS-MT      | 118 MB  | CC-BY-4.0    | Helsinki-NLP/opus-mt-en-ru                             |
-| `tr-ru-en`  | RU → EN     | OPUS-MT      | 246 MB  | CC-BY-4.0    | Helsinki-NLP/opus-mt-ru-en                             |
+| `tr-fr-en` | French → EN | OPUS-MT | 235 MB | Apache-2.0 (Helsinki-NLP) · CC-BY-4.0 (ONNX conversion) | onnx-community/opus-mt-fr-en |
+| `tr-en-fr` | EN → French | OPUS-MT | 235 MB | Apache-2.0 (Helsinki-NLP) · CC-BY-4.0 (ONNX conversion) | onnx-community/opus-mt-en-fr |
+| `tr-ja-en` | JA → EN | OPUS-MT | 239 MB | Apache-2.0 (Helsinki-NLP) · CC-BY-4.0 (ONNX conversion) | onnx-community/opus-mt-ja-en |
+| `tr-en-ja` | EN → JA | **M2M100** | 640 MB | CC-BY-NC-4.0 (M2M100, see below) | Xenova/m2m100_418M |
+| `tr-en-es` | EN → ES | OPUS-MT | 119 MB | Apache-2.0 (Helsinki-NLP) | Xenova/opus-mt-en-es |
+| `tr-es-en` | ES → EN | OPUS-MT | 119 MB | Apache-2.0 (Helsinki-NLP) | Xenova/opus-mt-es-en |
+| `tr-en-de` | EN → DE | OPUS-MT | 230 MB | Apache-2.0 (Helsinki-NLP) · CC-BY-4.0 (ONNX conversion) | onnx-community/opus-mt-en-de |
+| `tr-de-en` | DE → EN | OPUS-MT | 112 MB | Apache-2.0 (Helsinki-NLP) | Xenova/opus-mt-de-en |
+| `tr-en-zh` | EN → ZH | OPUS-MT | 120 MB | Apache-2.0 (Helsinki-NLP) | Xenova/opus-mt-en-zh |
+| `tr-zh-en` | ZH → EN | OPUS-MT | 253 MB | Apache-2.0 (Helsinki-NLP) · CC-BY-4.0 (ONNX conversion) | onnx-community/opus-mt-zh-en |
+| `tr-en-ru` | EN → RU | OPUS-MT | 118 MB | Apache-2.0 (Helsinki-NLP) | Xenova/opus-mt-en-ru |
+| `tr-ru-en` | RU → EN | OPUS-MT | 246 MB | Apache-2.0 (Helsinki-NLP) · CC-BY-4.0 (ONNX conversion) | onnx-community/opus-mt-ru-en |
 
 Why M2M100 for English → Japanese? The original `Helsinki-NLP/opus-mt-en-jap` checkpoint
 produces unusable output, so Kotoba Live uses Meta's M2M100 418M (quantised) for this
@@ -129,12 +129,49 @@ The generator script `scripts/generate_manifest.py` documents how packs are desc
 recommendation flag). After editing the manifest, run `cargo test -p kotoba-core` — the
 manifest consistency tests verify ids, checksums, file sizes and route coverage.
 
+## Licences des modèles — vérification (31 décembre 2026)
+
+Licences vérifiées à partir des métadonnées Hugging Face et des fichiers `LICENSE` des
+dépôts amont :
+
+- **OPUS-MT (Helsinki-NLP)** : les poids et modèles originaux sont publiés sous
+  **Apache-2.0** (cartes `Helsinki-NLP/opus-mt-*` vérifiées : `fr-en`, `en-fr`, `ja-en`,
+  `en-de`, `en-es`, `en-zh`, `en-ru`, etc.).
+- **Conversions ONNX `onnx-community/opus-mt-*`** (`tr-fr-en`, `tr-en-fr`, `tr-ja-en`,
+  `tr-en-de`, `tr-zh-en`, `tr-ru-en`) : le dépôt de conversion déclare **CC-BY-4.0**.
+  Ces packs cumulent donc l'attribution Apache-2.0 de Helsinki-NLP et CC-BY-4.0 de la
+  conversion ONNX.
+- **Conversions ONNX `Xenova/opus-mt-*`** (`tr-en-es`, `tr-es-en`, `tr-de-en`, `tr-en-zh`,
+  `tr-en-ru`) : le dépôt de conversion ne porte aucune balise de licence ; les poids
+  dérivent des modèles Helsinki-NLP **Apache-2.0**. Chaque fichier est épinglé sur un
+  commit immuable et vérifié par SHA-256.
+- **M2M100 418M** (`tr-en-ja`) : Meta AI a publié les poids sous **CC-BY-NC-4.0**
+  (usage non commercial). La carte Hugging Face `facebook/m2m100_418M` déclare
+  désormais `mit` et la conversion `Xenova/m2m100_418M` n'a pas de licence explicite.
+  Par prudence, l'application conserve l'avertissement « usage non commercial » ;
+  remplacez ce pack par une licence commerciale vérifiée avant tout usage professionnel.
+- **TinyASR** (reconnaissance vocale, VAD, LID, ponctuation) : **Apache-2.0** (voir
+  `vendor/tinyasr/LICENSE`), commit `c2e03f26442ab2e4b9e14c3919a85eede2f86d84`, avec des
+  correctifs locaux Kotoba Live documentés dans `docs/ARCHITECTURE.md` (unités caractère
+  pour le japonais, règles de fin de phrase japonaises, seuils de confirmation).
+- **Silero VAD** : MIT. **tinylid / tinypar** : Apache-2.0.
+- **ONNX Runtime** : MIT.
+
+### Modèle direct japonais → français évalué
+
+`Helsinki-NLP/opus-mt-ja-fr` (Apache-2.0) a été converti en ONNX et comparé au pivot
+anglais sur les sous-titres réels de la vidéo de test : traduction directe chrF 0,31 /
+BLEU 7,7 (int8) et chrF 0,33 / BLEU 8,2 (fp32) contre chrF 0,40 / BLEU 16,4 pour
+`ja → en → fr`. La qualité du modèle direct étant nettement inférieure sur des phrases
+ASR bruitées, il n'est pas embarqué ; le pivot `tr-ja-en` + `tr-en-fr` reste utilisé.
+
 ## Attribution
 
 - **TinyASR** and its model packs — © dkaraush, Apache-2.0.
 - **Silero VAD** — © Silero Team, MIT.
-- **OPUS-MT** models — © Helsinki-NLP, CC-BY-4.0.
-- **M2M100** — © Meta AI, CC-BY-NC-4.0 (non-commercial).
+- **OPUS-MT** models — © Helsinki-NLP, Apache-2.0; ONNX conversions by `onnx-community`
+  (CC-BY-4.0) and `Xenova`.
+- **M2M100** — © Meta AI; historically CC-BY-NC-4.0 (see the verification notes above).
 - **ONNX Runtime** — © Microsoft, MIT.
 - **FFmpeg** — GPL/LGPL (sidecar binaries, unmodified).
 - **Lucide** icons — ISC.

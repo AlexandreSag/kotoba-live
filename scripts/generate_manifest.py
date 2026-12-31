@@ -233,11 +233,17 @@ def translation_packs(cache_dir: Path):
         if engine == "m2m100":
             desc = (f"M2M100 418M quantized ONNX (100 languages) used for {src_name} → {tgt_name}. "
                     "Larger download; runs fully offline with ONNX Runtime.")
-            lic = "CC-BY-NC-4.0 (M2M100, Meta AI) — optional pack, non-commercial use"
+            lic = ("CC-BY-NC-4.0 (M2M100, Meta AI; historical) — optional pack, "
+                   "non-commercial use; see docs/MODELS.md")
             ram = 1300
         else:
             desc = f"OPUS-MT quantized ONNX neural translation model for {src_name} → {tgt_name}."
-            lic = "CC-BY-4.0 (OPUS-MT, Helsinki-NLP)"
+            # The Helsinki-NLP OPUS-MT weights are Apache-2.0; the onnx-community
+            # conversions declare CC-BY-4.0, the Xenova conversions carry no licence tag.
+            if repo.startswith("onnx-community/"):
+                lic = "Apache-2.0 (Helsinki-NLP) · CC-BY-4.0 (ONNX conversion)"
+            else:
+                lic = "Apache-2.0 (Helsinki-NLP)"
             ram = 420
         out.append({
             "id": f"tr-{src}-{tgt}",

@@ -1290,7 +1290,7 @@
         "onnx/decoder_model_merged_quantized.onnx"
       ],
       "recommended": true,
-      "license": "CC-BY-4.0 (OPUS-MT, Helsinki-NLP)",
+      "license": "Apache-2.0 (Helsinki-NLP) · CC-BY-4.0 (ONNX conversion)",
       "homepage": "https://huggingface.co/onnx-community/opus-mt-fr-en",
       "approxRamMb": 420,
       "tags": [
@@ -1345,7 +1345,7 @@
         "onnx/decoder_model_merged_quantized.onnx"
       ],
       "recommended": true,
-      "license": "CC-BY-4.0 (OPUS-MT, Helsinki-NLP)",
+      "license": "Apache-2.0 (Helsinki-NLP) · CC-BY-4.0 (ONNX conversion)",
       "homepage": "https://huggingface.co/onnx-community/opus-mt-en-fr",
       "approxRamMb": 420,
       "tags": [
@@ -1400,7 +1400,7 @@
         "onnx/decoder_model_merged_quantized.onnx"
       ],
       "recommended": true,
-      "license": "CC-BY-4.0 (OPUS-MT, Helsinki-NLP)",
+      "license": "Apache-2.0 (Helsinki-NLP) · CC-BY-4.0 (ONNX conversion)",
       "homepage": "https://huggingface.co/onnx-community/opus-mt-ja-en",
       "approxRamMb": 420,
       "tags": [
@@ -1456,7 +1456,7 @@
         "onnx/decoder_model_merged_quantized.onnx"
       ],
       "recommended": true,
-      "license": "CC-BY-NC-4.0 (M2M100, Meta AI) — optional pack, non-commercial use",
+      "license": "CC-BY-NC-4.0 (M2M100, Meta AI; historical) — optional pack, non-commercial use; see docs/MODELS.md",
       "homepage": "https://huggingface.co/Xenova/m2m100_418M",
       "approxRamMb": 1300,
       "tags": [
@@ -1511,7 +1511,7 @@
         "onnx/decoder_model_merged_quantized.onnx"
       ],
       "recommended": false,
-      "license": "CC-BY-4.0 (OPUS-MT, Helsinki-NLP)",
+      "license": "Apache-2.0 (Helsinki-NLP)",
       "homepage": "https://huggingface.co/Xenova/opus-mt-en-es",
       "approxRamMb": 420,
       "tags": [
@@ -1566,7 +1566,7 @@
         "onnx/decoder_model_merged_quantized.onnx"
       ],
       "recommended": false,
-      "license": "CC-BY-4.0 (OPUS-MT, Helsinki-NLP)",
+      "license": "Apache-2.0 (Helsinki-NLP)",
       "homepage": "https://huggingface.co/Xenova/opus-mt-es-en",
       "approxRamMb": 420,
       "tags": [
@@ -1621,7 +1621,7 @@
         "onnx/decoder_model_merged_quantized.onnx"
       ],
       "recommended": false,
-      "license": "CC-BY-4.0 (OPUS-MT, Helsinki-NLP)",
+      "license": "Apache-2.0 (Helsinki-NLP) · CC-BY-4.0 (ONNX conversion)",
       "homepage": "https://huggingface.co/onnx-community/opus-mt-en-de",
       "approxRamMb": 420,
       "tags": [
@@ -1676,7 +1676,7 @@
         "onnx/decoder_model_merged_quantized.onnx"
       ],
       "recommended": false,
-      "license": "CC-BY-4.0 (OPUS-MT, Helsinki-NLP)",
+      "license": "Apache-2.0 (Helsinki-NLP)",
       "homepage": "https://huggingface.co/Xenova/opus-mt-de-en",
       "approxRamMb": 420,
       "tags": [
@@ -1731,7 +1731,7 @@
         "onnx/decoder_model_merged_quantized.onnx"
       ],
       "recommended": false,
-      "license": "CC-BY-4.0 (OPUS-MT, Helsinki-NLP)",
+      "license": "Apache-2.0 (Helsinki-NLP)",
       "homepage": "https://huggingface.co/Xenova/opus-mt-en-zh",
       "approxRamMb": 420,
       "tags": [
@@ -1786,7 +1786,7 @@
         "onnx/decoder_model_merged_quantized.onnx"
       ],
       "recommended": false,
-      "license": "CC-BY-4.0 (OPUS-MT, Helsinki-NLP)",
+      "license": "Apache-2.0 (Helsinki-NLP) · CC-BY-4.0 (ONNX conversion)",
       "homepage": "https://huggingface.co/onnx-community/opus-mt-zh-en",
       "approxRamMb": 420,
       "tags": [
@@ -1841,7 +1841,7 @@
         "onnx/decoder_model_merged_quantized.onnx"
       ],
       "recommended": false,
-      "license": "CC-BY-4.0 (OPUS-MT, Helsinki-NLP)",
+      "license": "Apache-2.0 (Helsinki-NLP)",
       "homepage": "https://huggingface.co/Xenova/opus-mt-en-ru",
       "approxRamMb": 420,
       "tags": [
@@ -1896,7 +1896,7 @@
         "onnx/decoder_model_merged_quantized.onnx"
       ],
       "recommended": false,
-      "license": "CC-BY-4.0 (OPUS-MT, Helsinki-NLP)",
+      "license": "Apache-2.0 (Helsinki-NLP) · CC-BY-4.0 (ONNX conversion)",
       "homepage": "https://huggingface.co/onnx-community/opus-mt-ru-en",
       "approxRamMb": 420,
       "tags": [

@@ -75,8 +75,12 @@
   only picks among the **installed** speech models and the Live page lists them; when the
   speech is clearly in another language, the session stops with a message naming it and a
   shortcut to the Models page (for example Japanese with only French/English installed).
-- Streaming partial transcript with live translation of finished segments; input level
-  meter; timer and latency diagnostics.
+- Streaming partial transcript with live translation of the current cue and of finished
+  lines; input level meter; timer and latency diagnostics. Translation is asynchronous
+  (obsolete intermediate texts are dropped, models are preloaded before the session
+  starts) and offers three profiles in Settings: **Fast**, **Balanced** and **High
+  quality**. Japanese is segmented per sentence and per readable cue, with subtitle timing
+  interpolated from live partial updates.
 - **Subtitle overlay**: separate transparent, frameless, always-on-top window positioned
   bottom-centre by default. Drag it anywhere; toggle **click-through** so clicks reach the
   video, game or browser behind it. When idle it shows a styled sample of your current
@@ -373,7 +377,7 @@ verified build are kept in `artifacts/` (ignored by git).
 | --- | --- | --- |
 | Frontend typecheck | `npm run typecheck` | clean |
 | Frontend unit tests (Vitest) | `npm test` | 56 passed in 5 files |
-| Rust core + CLI tests | `cargo test -p kotoba-core -p kotoba-cli` | 56 passed |
+| Rust core + CLI tests | `cargo test -p kotoba-core -p kotoba-cli` | 63 passed |
 | Lint / format | `cargo fmt --all -- --check` · `cargo clippy -p kotoba-core -p kotoba-cli --all-targets -- -D warnings` | clean |
 | Desktop check | `cargo check -p kotoba-live` (CI installs Tauri deps first) | clean |
 
@@ -485,9 +489,10 @@ fixtures/               small test media
 - Kotoba Live is released under the **MIT** licence.
 - **TinyASR** (speech recognition, VAD, language ID, punctuation) is Apache-2.0 / MIT by
   Daniil Karaush — <https://github.com/dkaraush/tinyasr>.
-- **OPUS-MT** translation models are CC-BY-4.0 by the Helsinki-NLP group
-  (Hugging Face); the **M2M100 418M** model used for `en → ja` is CC-BY-NC-4.0 (research /
-  non-commercial use — see [docs/MODELS.md](docs/MODELS.md#attribution)).
+- **OPUS-MT** translation models are Apache-2.0 by the Helsinki-NLP group (Hugging Face);
+  the ONNX conversions come from `onnx-community` (CC-BY-4.0) and `Xenova`. The
+  **M2M100 418M** model used for `en → ja` was released under CC-BY-NC-4.0 (non-commercial;
+  see the licence verification notes in [docs/MODELS.md](docs/MODELS.md#licences-des-modèles--vérification-31-décembre-2026)).
 - **FFmpeg** is a trademark of Fabrice Bellard; the bundled static builds come from
   `ffmpeg-static` / `ffprobe-static` and remain under their respective licences (LGPL/GPL).
 - Fonts: **Inter** (SIL Open Font License) via `@fontsource-variable/inter`; Japanese serif
