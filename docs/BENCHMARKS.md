@@ -180,14 +180,17 @@ pack adds the model working set shown above (M2M100 is the heavy one).
 
 | Artifact                                        | Size       |
 | ----------------------------------------------- | ---------: |
-| `Kotoba Live_0.1.0_amd64.deb` (Linux installer) | ≈159 MiB   |
-| Installed size (`Installed-Size`)               | ≈398 MB    |
+| `Kotoba Live_0.2.0_amd64.deb` (Linux installer) | ≈160 MiB   |
+| `Kotoba Live_0.2.0_amd64.AppImage` (Linux portable) | ≈231 MiB |
+| Installed size (`Installed-Size`, deb)          | ≈400 MB    |
 | Bundled `ffmpeg` sidecar                        | ≈174 MB    |
 | Bundled `ffprobe` sidecar                       | ≈174 MB    |
 | `kotoba-live` executable                        | ≈44 MB     |
-| `Kotoba.Live_0.1.0_x64-setup.exe` (Windows installer) | ≈340 MiB (356 MB) |
+| `Kotoba.Live_0.2.0_x64-setup.exe` (Windows installer) | ≈340 MiB (356 MB) |
 | Windows payload (`kotoba-live.exe` / `ffmpeg.exe` / `ffprobe.exe` / `DirectML.dll`) | 43 / 83 / 63 / 18.5 MB, plus a 295 MB embedded WebView2 offline installer |
 
+Updater signatures (`.sig`) and `latest.json` are a few hundred bytes each and are
+published next to the installers on GitHub Releases.
 No models are embedded: the installer ships the app, engine and FFmpeg sidecars only.
 Model packs are downloaded on demand (see [MODELS.md](MODELS.md)); a typical bilingual
 setup is 300–600 MB.

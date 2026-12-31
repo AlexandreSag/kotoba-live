@@ -59,7 +59,8 @@ React/TypeScript interface.
 | File | Responsibility |
 | ---- | -------------- |
 | `state.rs` | Shared `AppState`: settings, model store, history, translator, download/job registries, live snapshot |
-| `commands.rs` | 33 `#[tauri::command]` endpoints consumed by the UI |
+| `commands.rs` | 33 `#[tauri::command]` endpoints consumed by the UI (bootstrap, settings, models, history, media, live, overlay, CLI helpers) |
+| `updater.rs` | Signed in-app updates through `tauri-plugin-updater`: `update_check`, `update_install`, `update://progress`, live-session flush before install |
 | `capture.rs` | CPAL capture: microphone, native loopback (WASAPI / CoreAudio / PulseAudio monitor), test feeder |
 | `live.rs` | Real-time worker: capture → LID → TinyASR stream → translation thread → snapshot events |
 | `jobs.rs` | Blocking file jobs (transcribe + translate, burn-in) with progress events and cancellation |
@@ -163,7 +164,7 @@ directory and rebuilds the translator.
 `live_snapshot`, `audio_list_devices`, `overlay_set_visible`, `overlay_set_click_through`,
 `overlay_get_state`, `overlay_reset_position`, `translation_capabilities`,
 `clear_translation_cache`, `reveal_in_folder`, `open_in_browser`, `translation_languages`,
-`ui_languages`, `audio_sources`.
+`ui_languages`, `audio_sources`, `update_check`, `update_install`.
 
 ### Events (Rust → frontend)
 
@@ -178,6 +179,7 @@ directory and rebuilds the translator.
 | `settings://changed` | `AppSettings` | settings sync across windows |
 | `overlay://state` | `{ visible, clickThrough }` | sidebar, live controls, overlay |
 | `shortcut://error` | `ApiError` | toast notification |
+| `update://progress` | `{ stage, downloaded, total }` | Settings → Updates |
 
 ## Storage
 
@@ -233,15 +235,44 @@ configured resources. The `beforeBuildCommand` / `beforeDevCommand` hook
 the Windows GUI subsystem, NSIS installs per-user with an embedded offline WebView2
 installer and the release workflow selects platforms through a `workflow_dispatch` input.
 
+## Updates
+
+In-app updates use `tauri-plugin-updater` against the public GitHub release feed:
+
+- `plugins.updater` in `src-tauri/tauri.conf.json` embeds the minisign public key, the
+  endpoint `https://github.com/AlexandreSag/kotoba-live/releases/latest/download/latest.json`
+  and the Windows `passive` install mode. `requireSignedVersion` rejects a signed artifact
+  whose trusted comment names a different version than the feed announces.
+- `updater.rs` exposes `update_check` (returns `UpdateInfo` or `null`, never throws for a
+  missing update) and `update_install` (re-checks, downloads with `update://progress`
+  events, verifies the signature and installs). On Windows the plugin launches the signed
+  NSIS installer and exits; an `on_before_exit` hook first stops an active live session and
+  waits for its recording to flush. On Linux/macOS the app restarts itself after install.
+- `AppContext` performs one silent check ~3 s after startup; an available update raises a
+  toast and a dot on the Settings entry. Nothing downloads or installs without the user
+  pressing *Install and restart* in Settings → Updates.
+- The release workflow builds with `createUpdaterArtifacts: true` and the
+  `TAURI_SIGNING_PRIVATE_KEY(_PASSWORD)` secrets. `tauri-action` (`includeUpdaterJson`,
+  `updaterJsonPreferNsis`) uploads the signed artifacts and creates/merges `latest.json`
+  (`windows-x86_64` + `windows-x86_64-nsis` from the NSIS `.exe.sig`,
+  `linux-x86_64` from the AppImage `.sig`, `linux-x86_64-deb` from the `.deb.sig`). The
+  Linux release job runs on `ubuntu-24.04` because the ONNX Runtime 1.31 prebuilt needs a
+  newer glibc/libstdc++ than `ubuntu-22.04`.
+- Error codes surfaced to the UI: `update_unreachable`, `update_signature`,
+  `update_failed`, `update_none`, `update_busy`.
+
 ## Testing and benchmarks
 
-- `cargo test -p kotoba-core -p kotoba-cli` — 50+ unit tests covering settings, text
+- `cargo test -p kotoba-core -p kotoba-cli` — 56 unit tests covering settings, text
   segmentation, formats, resampler, WAV, model manifest/download, history, ASR/translation
-  helpers, error codes.
+  helpers, hardware-encoder argument selection, GPU device resolution and error codes.
 - `npm test` — Vitest suites for formatting, subtitle style computation, error mapping,
   route planning and dictionary completeness.
 - Headless end-to-end testing: setting `KOTOBA_LIVE_TEST_AUDIO` makes `capture.rs` stream a
   real audio file through the live pipeline (optionally via `KOTOBA_LIVE_TEST_SPEED`), and
-  `KOTOBA_START_ROUTE` / `KOTOBA_AUTOSTART_LIVE` drive the UI in Xvfb.
+  `KOTOBA_START_ROUTE` / `KOTOBA_AUTOSTART_LIVE` drive the UI in Xvfb. The real CPAL path
+  was also exercised without the feeder against a PulseAudio null-sink monitor (system
+  audio) and a pipe source (microphone). `KOTOBA_ORT_LOG=1` prints ONNX Runtime provider
+  registration and node placement for GPU diagnostics.
 - `scripts/bench.sh` runs the `kotoba bench` command against real models and writes
   reproducible numbers (see `docs/BENCHMARKS.md`).

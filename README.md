@@ -33,8 +33,12 @@
   themes, French / English / Japanese UI, keyboard-first, with Lucide icons and fluid
   motion.
 - **Native speed** — Rust engine, TinyASR INT4 SIMD recognition (~20–40× faster than real
-  time on CPU after load), ONNX Runtime translation, bundled FFmpeg sidecars, optional GPU
-  execution providers.
+  time on CPU after load), ONNX Runtime translation with optional GPU acceleration
+  (DirectML on Windows, CUDA builds on Linux — 2.0–2.7× faster warm translation measured on
+  an RTX 3060), bundled FFmpeg sidecars.
+- **Signed in-app updates** — from 0.2.0, Kotoba Live checks the public GitHub release feed
+  at startup and installs new versions from Settings after verifying their minisign
+  signature.
 
 ## Screenshots
 
@@ -129,21 +133,25 @@ All four global shortcuts can be re-recorded in Settings → Shortcuts.
 **Linux (built and verified here)** — a Debian package is produced by the release build:
 
 ```bash
-sudo apt install ./artifacts/kotoba-live_0.1.0_amd64.deb
+sudo apt install ./artifacts/kotoba-live_0.2.0_amd64.deb
 kotoba-live
 ```
 
 The package installs the app, the `kotoba-live` binary and bundled `ffmpeg` / `ffprobe`
-sidecars (≈159 MiB download, ≈398 MB installed) and declares its runtime dependencies
+sidecars (≈160 MiB download, ≈400 MB installed) and declares its runtime dependencies
 (WebKitGTK 4.1, GTK 3, PulseAudio/ALSA libraries, GStreamer codecs for video playback).
+A self-contained `Kotoba Live_0.2.0_amd64.AppImage` (≈231 MiB) is produced by the same
+build.
 
-**Windows** — the NSIS installer `Kotoba.Live_0.1.0_x64-setup.exe` (≈340 MiB) is built by
+**Windows** — the NSIS installer `Kotoba.Live_0.2.0_x64-setup.exe` (≈340 MiB) is built by
 the release workflow (`.github/workflows/release.yml`, `platform=windows`) and attached to
-the draft GitHub release `v0.1.0` (a copy is kept in `artifacts/`). It installs per-user
+the public GitHub release `v0.2.0` (a copy is kept in `artifacts/`). It installs per-user
 with French, English and Japanese installer languages and bundles `kotoba-live.exe`,
 `ffmpeg.exe`, `ffprobe.exe`, `DirectML.dll` (imported by the statically linked ONNX
 Runtime) and the offline WebView2 runtime installer, so setup works without a network
-connection. See [Platform status](#platform-status).
+connection. It is compiled with the `gpu-directml` feature, so translation uses DirectML
+when a compatible GPU is present and falls back to the CPU automatically. See
+[Platform status](#platform-status).
 
 **macOS** — the `.app`/`.dmg` bundles for Apple Silicon and Intel are configured in
 `src-tauri/tauri.conf.json` and built by the same workflow (`platform=macos` or a `v*`
@@ -181,6 +189,39 @@ transcription, translation, export and burn-in stay fully local.
 Settings, history and models live in the platform application-data directory for
 `com.kotobalive.app` (for example `~/.local/share/com.kotobalive.app` on Linux). Set
 `KOTOBA_DATA_DIR` to use a custom directory for both the app and the CLI.
+
+## Updates and releases
+
+Kotoba Live publishes signed releases on the public GitHub repository
+<https://github.com/AlexandreSag/kotoba-live/releases>. Every build from **0.2.0** on:
+
+- checks `https://github.com/AlexandreSag/kotoba-live/releases/latest/download/latest.json`
+  silently at startup — an available update shows a toast and a dot on the Settings entry,
+  and nothing is installed without user consent;
+- exposes **Settings → Mises à jour** with the current version, a manual *Check for
+  updates* button, the release notes and a download progress bar;
+- downloads the platform installer, verifies its minisign signature against the public key
+  embedded in `src-tauri/tauri.conf.json` (`requireSignedVersion` also rejects a signature
+  issued for a different version) and installs it: passive NSIS installer on Windows,
+  `.deb` or AppImage on Linux, `.app` archive on macOS — then restarts the app.
+
+### Publishing a new version
+
+1. Bump the version in `Cargo.toml` (workspace), `src-tauri/Cargo.toml`,
+   `src-tauri/tauri.conf.json`, `package.json` and `package-lock.json`.
+2. Commit and push to `main`, then run the Release workflow (`platform=windows`, then
+   `platform=linux`; `all` also builds macOS). Each job signs its installer with the
+   `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` repository secrets and
+   creates or merges `latest.json` on the draft release `vX.Y.Z`.
+3. Publish the draft release (`gh release edit vX.Y.Z --draft=false --latest`, or the GitHub
+   UI). Installed apps pick it up on their next check.
+
+The minisign key pair was generated with `npx tauri signer generate`; the public key lives
+in `src-tauri/tauri.conf.json`. Keep the private key (on the machine that produced the
+release: `~/.tauri/kotoba-live.key`, password in `kotoba-live.key.password`) and the GitHub
+secrets safe — losing them means existing installations can no longer receive signed
+updates. Local builds that should produce installable updater artifacts must export
+`TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`.
 
 ## Engine CLI
 
@@ -236,15 +277,21 @@ On Windows the `beforeDevCommand` / `beforeBuildCommand` hook
 start. The installer is written to `target\release\bundle\nsis\`. On Linux and macOS
 the hook only runs the frontend step.
 
-**GPU translation (optional).** Default builds use the ONNX Runtime CPU execution provider.
-Build with Cargo features forwarded through the Tauri app to enable alternatives:
+**GPU translation.** Builds without a GPU feature use the ONNX Runtime CPU execution
+provider. Cargo features forwarded through the Tauri app enable the GPU providers:
 
 ```bash
-npm run tauri build -- --features gpu-cuda       # CUDA-enabled ONNX Runtime
-npm run tauri build -- --features gpu-directml   # Windows DirectML
+npm run tauri build -- --features gpu-cuda       # CUDA-enabled ONNX Runtime (Linux/Windows)
+npm run tauri build -- --features gpu-directml   # Windows DirectML (used by the release build)
+cargo build -p kotoba-cli --release --features gpu-cuda   # GPU-capable CLI for benchmarks
 ```
 
-The Settings page reports the compiled translation backend.
+The translation device preference in Settings defaults to **Automatic**: it requests the
+compiled GPU provider and silently falls back to the CPU when the provider cannot start
+(missing driver/libraries, no compatible GPU); **GPU** requires the provider and reports
+an error if it fails; **CPU** never loads a GPU provider. The Settings page reports the
+compiled backend. See [docs/BENCHMARKS.md](docs/BENCHMARKS.md#gpu-translation-cuda) for
+measured CUDA numbers (2.0–2.7× faster warm translation on an RTX 3060 Laptop GPU).
 
 ### Reproducible Linux build environment
 
@@ -255,12 +302,16 @@ xdotool for headless UI verification):
 ```bash
 docker build -t kotoba-builder -f scripts/Dockerfile.builder .
 docker run --rm -v "$PWD":/app -v kotoba-cargo:/cargo -v kotoba-target:/target \
-  -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target -w /app \
-  kotoba-builder npx tauri build --bundles deb
+  -v "$HOME/.tauri:/keys:ro" \
+  -e CARGO_HOME=/cargo -e CARGO_TARGET_DIR=/target \
+  -e TAURI_SIGNING_PRIVATE_KEY=/keys/kotoba-live.key \
+  -e TAURI_SIGNING_PRIVATE_KEY_PASSWORD="$(cat "$HOME/.tauri/kotoba-live.key.password")" \
+  -w /app kotoba-builder npx tauri build --bundles deb,appimage
 ```
 
-The resulting package is written to `/target/release/bundle/deb/`. A copy of the verified
-build is kept at `artifacts/kotoba-live_0.1.0_amd64.deb` (ignored by git).
+The resulting packages are written to `/target/release/bundle/deb/` and
+`/target/release/bundle/appimage/`, each with a `.sig` updater signature. Copies of the
+verified build are kept in `artifacts/` (ignored by git).
 
 ## Tests and benchmarks
 
@@ -268,7 +319,7 @@ build is kept at `artifacts/kotoba-live_0.1.0_amd64.deb` (ignored by git).
 | --- | --- | --- |
 | Frontend typecheck | `npm run typecheck` | clean |
 | Frontend unit tests (Vitest) | `npm test` | 56 passed in 5 files |
-| Rust core + CLI tests | `cargo test -p kotoba-core -p kotoba-cli` | 54 passed |
+| Rust core + CLI tests | `cargo test -p kotoba-core -p kotoba-cli` | 56 passed |
 | Lint / format | `cargo fmt --all -- --check` · `cargo clippy -p kotoba-core -p kotoba-cli --all-targets -- -D warnings` | clean |
 | Desktop check | `cargo check -p kotoba-live` (CI installs Tauri deps first) | clean |
 
@@ -286,6 +337,7 @@ published in [docs/BENCHMARKS.md](docs/BENCHMARKS.md) and reproducible with
 | ASR + auto LID, 12 s clips | 500–860 ms total (RTF 0.041–0.066), ≈200–230 ms model load |
 | Translation cold, fr/en/ja → en/fr (OPUS-MT) | 1.45–1.67 s |
 | Translation cold, en → ja / fr → ja (M2M100, pivot for fr) | 5.4 s / 7.0 s |
+| Warm translation, CPU → CUDA (RTX 3060, `gpu-cuda` build) | 2.0–2.7× faster (fr→en 554 → 268 ms, en→ja 3 153 → 1 182 ms) |
 | Peak RSS | 108 MB ASR only · 644 MB with OPUS-MT · 1.7–2.3 GB with M2M100 |
 
 ## Architecture
@@ -314,39 +366,46 @@ The vendored `vendor/tinyasr` crate is TinyASR pinned at
 
 | Platform | Build | Runtime validation |
 | --- | --- | --- |
-| **Linux x64** | Release binary + `.deb` built and bundled here | Full GUI end-to-end under Xvfb: live pipeline (via deterministic test audio feeder), overlay, video import, editor playback, export, burn-in, history, model download/removal, settings, fr/en/ja, light/dark |
-| **Windows x64** | NSIS installer built by the release workflow (`platform=windows`): `Kotoba.Live_0.1.0_x64-setup.exe` (≈340 MiB), uploaded to the draft release `v0.1.0` and copied to `artifacts/` | Not executed on a real Windows machine here. Payload verified offline: x86-64 GUI-subsystem `kotoba-live.exe`, bundled `DirectML.dll` matching the executable's `directml.dll` import, `ffmpeg.exe`, `ffprobe.exe` and the offline WebView2 installer |
+| **Linux x64** | Release binary + `.deb` + signed `.AppImage` built and bundled here | Full GUI end-to-end under Xvfb: live pipeline via real CPAL/PulseAudio capture on virtual devices (system-audio monitor and virtual microphone, no test feeder) and via the deterministic feeder, bilingual overlay, video import, editor playback, export, burn-in, history, model download/removal, settings, fr/en/ja, light/dark, Updates section; CUDA translation measured on the host RTX 3060 |
+| **Windows x64** | NSIS installer built by the release workflow (`platform=windows`): `Kotoba.Live_0.2.0_x64-setup.exe` (≈340 MiB) with `--features gpu-directml`, signed updater artifacts and `latest.json` attached to the public release `v0.2.0`; a copy is kept in `artifacts/` | Not executed on a real Windows machine here. Payload verified offline: x86-64 GUI-subsystem `kotoba-live.exe`, bundled `DirectML.dll` matching the executable's `directml.dll` import, `ffmpeg.exe`, `ffprobe.exe` and the offline WebView2 installer. DirectML execution and the NSIS in-app update were not run on Windows hardware |
 | **macOS (arm64 / x64)** | `.app`/`.dmg` config, CoreAudio loopback path included; release workflow builds both architectures | Not built or run in this Linux environment |
 
 Notes on validation limits:
 
-- The headless container has no physical microphone or sound card. Live capture was
-  validated end-to-end through `KOTOBA_LIVE_TEST_AUDIO`, which streams a real audio file
-  through the same capture → VAD → ASR → translation → overlay pipeline in real time; the
-  microphone and system-audio **device enumeration** code paths (CPAL) were compiled and
-  unit-checked but not exercised with hardware.
+- The headless container has no physical microphone or sound card, so hardware capture
+  devices were not exercised. The real CPAL/PulseAudio capture path was validated **without
+  the test feeder** against virtual PulseAudio devices: a null-sink monitor for system audio
+  and a pipe source as microphone, streaming a real clip into the live pipeline
+  (transcription, translation, bilingual overlay). The Windows WASAPI loopback and macOS
+  CoreAudio loopback paths remain unexercised on hardware.
 - The Linux package was installed with `dpkg`/dependency checks and launched from the
-  installed binary; third-party GPU encoders (NVENC, QSV, AMF, VideoToolbox) depend on the
-  host hardware/drivers and were not available in the container (x264 burn-in was verified).
+  installed binary; third-party video encoders (NVENC, QSV, AMF, VideoToolbox) depend on the
+  host hardware/drivers and were not available here (x264 burn-in was verified; the bundled
+  FFmpeg's NVENC requires a newer NVIDIA driver than this host). GPU translation was measured
+  with the CUDA provider on the host RTX 3060; the DirectML provider is compiled into the
+  Windows installer (and supports the quantised ops per ONNX Runtime's kernel table) but was
+  not measured on Windows hardware.
 - The Windows installer was produced by the release workflow and its contents were checked
   with 7-Zip and PE inspection (subsystem, imported DLLs, sidecars), but it was not launched
-  on Windows in this environment; the Windows loopback capture path is likewise unexercised
-  on hardware.
+  on Windows in this environment. The updater feed (`latest.json`), signatures and the
+  in-app update check were verified on Linux; the Windows NSIS self-update path could not be
+  executed here.
 
 ### Headless testing hooks
 
 For automated UI tests, the app honours a few environment variables: `KOTOBA_DATA_DIR`,
-`KOTOBA_START_ROUTE` (`live`, `import`, `models`, …), `KOTOBA_AUTOSTART_LIVE=1`,
+`KOTOBA_START_ROUTE` (`live`, `import`, `models`, `settings`, …), `KOTOBA_AUTOSTART_LIVE=1`,
 `KOTOBA_LIVE_TEST_AUDIO=/path/file` (streams the file as capture input),
-`KOTOBA_LIVE_TEST_LOOP=1`, `KOTOBA_LIVE_TEST_SPEED=2` and `KOTOBA_FFMPEG` /
-`KOTOBA_FFPROBE`. They are inert unless set.
+`KOTOBA_LIVE_TEST_LOOP=1`, `KOTOBA_LIVE_TEST_SPEED=2`, `KOTOBA_FFMPEG` / `KOTOBA_FFPROBE`
+and `KOTOBA_ORT_LOG=1` (verbose ONNX Runtime provider and node-placement logs on stderr).
+They are inert unless set.
 
 ## Project layout
 
 ```
 crates/kotoba-core/     engine library: ASR, LID, translation, media, formats, history, models
 crates/kotoba-cli/      `kotoba` command-line front end
-src-tauri/              Tauri 2 desktop shell (capture, live, jobs, overlay, commands)
+src-tauri/              Tauri 2 desktop shell (capture, live, jobs, overlay, updater, commands)
 src/                    React 19 + TypeScript UI (pages, components, state, i18n, styles)
 vendor/tinyasr/         pinned TinyASR source (excluded from the workspace)
 scripts/                Docker builder, sidecar prep, Tauri before-build hook, benchmark wrapper, manifest tool
