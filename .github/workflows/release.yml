@@ -33,7 +33,7 @@ jobs:
           const platform = process.env.PLATFORM || "all";
           const all = [
             { name: "Linux x64", platform: "ubuntu-22.04", args: "--bundles deb,appimage", group: "linux" },
-            { name: "Windows x64", platform: "windows-latest", args: "--bundles nsis", group: "windows" },
+            { name: "Windows x64", platform: "windows-latest", args: "--features gpu-directml --bundles nsis", group: "windows" },
             { name: "macOS (Apple Silicon)", platform: "macos-14", args: "--bundles app,dmg", group: "macos" },
             { name: "macOS (Intel)", platform: "macos-13", args: "--bundles app,dmg", group: "macos" }
           ];
@@ -94,6 +94,7 @@ jobs:
 
             - Live transcription (microphone + system audio) with bilingual overlay
             - File import, transcript editor, SRT/VTT/TXT/JSON export and subtitle burn-in
+            - GPU-accelerated translation (DirectML on Windows, CUDA builds on Linux) with automatic CPU fallback
             - On-demand verified model downloads; 100% offline after installation
             - Interface available in French, English and Japanese
 

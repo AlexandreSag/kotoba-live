@@ -39,6 +39,20 @@ jobs:
       - name: Unit tests
         run: cargo test -p kotoba-core -p kotoba-cli
 
+  gpu-features:
+    name: GPU feature compile check (core + CLI)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ". -> target"
+      - name: CUDA execution provider
+        run: cargo check -p kotoba-core -p kotoba-cli --features gpu-cuda
+      - name: DirectML execution provider
+        run: cargo check -p kotoba-core -p kotoba-cli --features gpu-directml
+
   app-check:
     name: Desktop app check (Linux)
     runs-on: ubuntu-22.04
