@@ -14,12 +14,14 @@ downloaded model packs — no simulated timings. Every figure below can be repro
 | Rust             | 1.101.0, release profile (`opt-level = 3`, thin LTO)                  |
 | Tauri            | 2.13.1                                                                |
 | FFmpeg / FFprobe | static build `N-131207-gda8c815cd5` (bundled as sidecars in the app)  |
-| ONNX Runtime     | `ort` 0.1.0 prebuilt static bundle, **CPU execution provider**        |
+| ONNX Runtime     | ONNX Runtime 1.31.0, `ort` 2.0.0-rc.15 prebuilt bundle, **CPU execution provider** (plus CUDA 13.0 EP in the GPU section) |
+| GPU (GPU section only) | NVIDIA GeForce RTX 3060 Laptop GPU (6 GB, Ampere), driver 580.196, CUDA 13.0 runtime libraries |
 | TinyASR          | v10 INT4 packs, commit `c2e03f26…` (CPU SIMD kernels)                 |
 | Translation      | OPUS-MT (Marian) quantised ONNX; M2M100 418M for `en → ja`            |
 
-All measurements are CPU-only. GPU execution providers (`gpu-cuda`, `gpu-directml`) are
-optional Cargo features and are not included in these numbers.
+The ASR, translation and memory tables below were measured with the default CPU build.
+The [GPU translation](#gpu-translation-cuda) section compares the same engine built with
+the `gpu-cuda` Cargo feature on the same machine with the RTX 3060 exposed.
 
 ## Method
 
@@ -34,9 +36,12 @@ optional Cargo features and are not included in these numbers.
   (`engine-lid`) runs before recognition.
 - **ASR** figures are the best of 3 runs per file with **cold model load** (model loaded
   from disk then transcribed) and beam width 4.
-- **Translation** runs once per file on the transcript segments with the translation cache
-  **disabled**, so the reported `translate_ms` is the real cold cost (model load +
-  inference). Pivot routes run both legs inside that time.
+- **Translation** runs on the transcript segments with the translation cache **disabled**.
+  With `--repeat 1` each process translates once, so `translate_ms` is the **cold** cost
+  (model load + inference), which is what the CPU table below reports. With
+  `--repeat N` (`N > 1`) the engine keeps the loaded sessions in memory and the printed
+  `translate_ms` is the **last (warm)** iteration — the steady-state latency used in the
+  GPU comparison. Pivot routes run both legs inside that time.
 - Columns:
   - `decode_ms` — FFmpeg decode of the container to 16 kHz PCM.
   - `asr_ms` — end-to-end recognition call: model load + LID + VAD/segmentation + decode
@@ -89,6 +94,72 @@ Observations:
 - In live mode the translation model stays loaded and segments are short, so per-cue
   latency is well below the cold end-to-end numbers above.
 
+## GPU translation (CUDA)
+
+Same `kotoba bench` runs with the engine built with `--features gpu-cuda` (ONNX Runtime
+1.31.0 CUDA execution provider, CUDA 13.0 runtime) on the RTX 3060 Laptop GPU, using the
+same model packs and audio. `settings.json` selected `device: "cpu"` or `"gpu"` and the
+engine kept its loaded sessions across repeats.
+
+**Warm translation** — `--repeat 5`, sessions resident, translation cache disabled;
+`translate_ms` of the last iteration (single-segment transcripts):
+
+| Route | Engine            | CPU (ms) | CUDA (ms) | Speed-up |
+| ----- | ----------------- | -------: | --------: | -------: |
+| fr → en | OPUS-MT `tr-fr-en` |      554 |       268 |    2.1× |
+| en → fr | OPUS-MT `tr-en-fr` |      641 |       328 |    2.0× |
+| ja → en | OPUS-MT `tr-ja-en` |      301 |       148 |    2.0× |
+| en → ja | M2M100 `tr-en-ja`  |    3 153 |     1 182 |    2.7× |
+| fr → ja | OPUS-MT → M2M100 pivot | 3 732 |  1 461 |    2.6× |
+
+**Cold translation** — `--repeat 1`, fresh process, model load included:
+
+| Route | CPU (ms) | CUDA (ms) |
+| ----- | -------: | --------: |
+| fr → en | 1 711 | 3 584 |
+| en → fr | 1 683 | 1 976 |
+| ja → en | 1 365 | 1 847 |
+| en → ja | 5 439 | 4 707 |
+| fr → ja | 7 028 | 6 270 |
+
+Reading the numbers:
+
+- Once a pack is loaded, CUDA is **2.0–2.7× faster** than the CPU across both model
+  families; the M2M100 418M model benefits most.
+- The first session for a pack pays CUDA provider startup (≈1.5–2 s), so a single cold
+  translation of a small Marian model is slower on the GPU; M2M100 already wins cold.
+  The app loads each pack once and reuses the session, so live and file jobs run in the
+  warm regime.
+- The models are INT8 dynamic-quantised (`DynamicQuantizeLinear` + `MatMulInteger`). The
+  CUDA EP has no kernels for those two ops, so they stay on the CPU while the remaining
+  nodes run on the GPU (verbose ONNX Runtime placement: encoder 395 CUDA / 146 CPU,
+  decoder 1 289 CUDA / 881 CPU). The result is a hybrid execution that still roughly
+  halves translation time.
+- Only the CUDA EP was measured here. The Windows installer is built with
+  `gpu-directml`; per ONNX Runtime's operator kernel table the DirectML EP implements
+  both `MatMulInteger` and `DynamicQuantizeLinear`, so it should keep those ops on the
+  GPU as well, but no DirectML (Windows) hardware was available in this environment to
+  measure it.
+- `device: "auto"` resolved to the GPU on this machine (same timings as `gpu` within
+  noise); on a host where the provider cannot start, `auto` falls back to the CPU (see
+  [ARCHITECTURE.md](ARCHITECTURE.md#hardware-acceleration)).
+
+Reproduction (Linux, NVIDIA GPU, CUDA 13 runtime supplied without touching the system,
+e.g. from NVIDIA's `nvidia-*` wheels):
+
+```bash
+python3 -m pip install --target /tmp/cuda13-libs --no-deps \
+  nvidia-cuda-runtime==13.0.96 nvidia-cublas==13.0.2.14 \
+  nvidia-curand==10.4.0.35 nvidia-cuda-nvrtc==13.0.88
+export LD_LIBRARY_PATH=/tmp/cuda13-libs/nvidia/cu13/lib
+cargo build -p kotoba-cli --release --features gpu-cuda
+
+printf '{"translation":{"device":"gpu"}}' > "$KOTOBA_DATA_DIR/settings.json"
+target/release/kotoba bench fr_demo.mp3 --language fr --to en --repeat 5   # warm
+target/release/kotoba bench fr_demo.mp3 --language fr --to en --repeat 1   # cold
+KOTOBA_ORT_LOG=1 target/release/kotoba translate "Bonjour" --from fr --to en  # EP placement log
+```
+
 ## Memory (peak RSS, whole CLI process)
 
 | Workload                                   | Peak RSS (approx.) |
@@ -132,21 +203,28 @@ target/release/kotoba models install engine-vad engine-lid engine-para \
 # 2. ASR + automatic language identification (best of 3 by default)
 scripts/bench.sh fr_demo.mp3 en_demo.mp3 de_demo.mp3 ja_demo.mp3
 
-# 3. ASR + translation, one file per direction
-TO=en LANGUAGE=auto REPEAT=3 scripts/bench.sh fr_demo.mp3
-TO=fr LANGUAGE=auto REPEAT=3 scripts/bench.sh en_demo.mp3
-TO=en LANGUAGE=auto REPEAT=3 scripts/bench.sh ja_demo.mp3
-TO=ja LANGUAGE=auto REPEAT=3 scripts/bench.sh en_demo.mp3
-TO=ja LANGUAGE=auto REPEAT=3 scripts/bench.sh fr_demo.mp3
+# 3. ASR + cold translation, one file per direction
+#    (TRANSLATE_REPEAT=1, the default: a single translation call, model load included)
+TO=en LANGUAGE=auto TRANSLATE_REPEAT=1 scripts/bench.sh fr_demo.mp3
+TO=fr LANGUAGE=auto TRANSLATE_REPEAT=1 scripts/bench.sh en_demo.mp3
+TO=en LANGUAGE=auto TRANSLATE_REPEAT=1 scripts/bench.sh ja_demo.mp3
+TO=ja LANGUAGE=auto TRANSLATE_REPEAT=1 scripts/bench.sh en_demo.mp3
+TO=ja LANGUAGE=auto TRANSLATE_REPEAT=1 scripts/bench.sh fr_demo.mp3
 
-# 4. Arbitrary audio/video files work the same way
-TO=en REPEAT=5 scripts/bench.sh /path/to/recording.mp4
+# 4. ASR + warm translation: TRANSLATE_REPEAT=5, the reported translate_ms is the
+#    last (warm) iteration with the translation sessions kept in memory
+TO=en LANGUAGE=auto TRANSLATE_REPEAT=5 scripts/bench.sh fr_demo.mp3
+
+# 5. Arbitrary audio/video files work the same way
+TO=en TRANSLATE_REPEAT=5 scripts/bench.sh /path/to/recording.mp4
 ```
 
 `scripts/bench.sh` prints the CPU model and a UTC timestamp in its header, then the raw
 TSV table (`file`, `audio_s`, `decode_ms`, `asr_ms`, `load_ms`, `rtf`, `segments`,
-`words`, `translate_ms`, `model`). Set `KOTOBA_BIN` to benchmark another build, and
-`REPEAT` / `TRANSLATE_REPEAT` to control repetitions.
+`words`, `translate_ms`, `model`). Set `KOTOBA_BIN` to benchmark another build, `REPEAT`
+for the ASR-only pass and `TRANSLATE_REPEAT` for the translation pass (default `1` =
+cold). The GPU section uses `kotoba bench` directly with a `gpu-cuda` build and
+`device: "gpu"` in the data directory's `settings.json`.
 
 ## Caveats
 
@@ -157,3 +235,9 @@ TSV table (`file`, `audio_s`, `decode_ms`, `asr_ms`, `load_ms`, `rtf`, `segments
 - timings vary with CPU load, thermal state and thread count (`settings.live_threads` /
   `--threads`); absolute milliseconds will differ on other machines, while RTF and memory
   orders of magnitude should hold.
+- GPU figures come from a single laptop RTX 3060 and a CUDA 13.0 runtime; integrated
+  GPUs, DirectML on Windows and other CUDA devices were not measured here. Hardware video
+  encoders for burn-in (`h264_nvenc`, `h264_qsv`, `h264_amf`, `h264_videotoolbox`) are
+  implemented and unit-tested for argument selection but could not be executed on this
+  host (the bundled FFmpeg requires a newer NVIDIA driver for NVENC, and no Intel/AMD
+  media stack was present); burn-in benchmarks are libx264 only.

@@ -872,4 +872,63 @@ mod tests {
             Err(other) => panic!("unexpected error: {other}"),
         }
     }
+
+    #[test]
+    fn hardware_encoder_selects_expected_codec_and_guards() {
+        let args_for = |encoder: Option<&str>, container: VideoContainer| {
+            video_encode_args(&BurnOptions {
+                container,
+                hardware_encoder: encoder.map(str::to_string),
+                ..BurnOptions::default()
+            })
+        };
+        let codec = |args: &[String]| {
+            args.iter()
+                .position(|a| a == "-c:v")
+                .and_then(|i| args.get(i + 1))
+                .cloned()
+                .unwrap_or_default()
+        };
+        assert_eq!(codec(&args_for(None, VideoContainer::Mp4)), "libx264");
+        assert_eq!(
+            codec(&args_for(Some("h264_nvenc"), VideoContainer::Mp4)),
+            "h264_nvenc"
+        );
+        assert_eq!(
+            codec(&args_for(Some("h264_qsv"), VideoContainer::Mp4)),
+            "h264_qsv"
+        );
+        assert_eq!(
+            codec(&args_for(Some("h264_amf"), VideoContainer::Mp4)),
+            "h264_amf"
+        );
+        assert_eq!(
+            codec(&args_for(Some("h264_videotoolbox"), VideoContainer::Mp4)),
+            "h264_videotoolbox"
+        );
+        // Unknown or unsafe encoder names never reach the FFmpeg command line.
+        assert_eq!(
+            codec(&args_for(Some("h264_evil; rm -rf /"), VideoContainer::Mp4)),
+            "libx264"
+        );
+        // WebM always uses VP9 regardless of the hardware encoder preference.
+        assert_eq!(
+            codec(&args_for(Some("h264_nvenc"), VideoContainer::Webm)),
+            "libvpx-vp9"
+        );
+        // NVENC carries its constant-quality rate control and pixel format.
+        let nvenc = args_for(Some("h264_nvenc"), VideoContainer::Mp4);
+        assert!(nvenc.windows(2).any(|w| w[0] == "-cq" && w[1] == "20"));
+        assert!(nvenc
+            .windows(2)
+            .any(|w| w[0] == "-pix_fmt" && w[1] == "yuv420p"));
+        // Hardware encoders fall back to x264 parameters when the preset is invalid.
+        let fallback = video_encode_args(&BurnOptions {
+            preset: "turbo; nope".into(),
+            ..BurnOptions::default()
+        });
+        assert!(fallback
+            .windows(2)
+            .any(|w| w[0] == "-preset" && w[1] == "medium"));
+    }
 }

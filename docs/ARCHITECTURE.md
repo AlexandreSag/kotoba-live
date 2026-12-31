@@ -199,11 +199,27 @@ Browser media access is restricted to files explicitly authorised by `probe_medi
 - **Recognition** runs on CPU using TinyASR's SIMD kernels; `threads` (0 = automatic) is
   configurable for live and file jobs.
 - **Translation** uses ONNX Runtime. Default builds are CPU. Cargo features
-  `gpu-cuda` and `gpu-directml` switch the runtime to CUDA or DirectML execution
-  providers; the Settings page reports the compiled backend (`TranslationCapabilities`)
-  and exposes a device preference. Model downloads and the UI are identical.
-- **Burn-in** selects hardware H.264 encoders when the user chooses one and the FFmpeg
-  build supports it.
+  `gpu-cuda` and `gpu-directml` link the CUDA or DirectML execution provider; the release
+  workflow builds the Windows installer with `gpu-directml` (DirectML is part of Windows
+  and `DirectML.dll` is bundled), while Linux/macOS releases stay CPU-only unless built
+  with `--features gpu-cuda`. The Settings page reports the compiled backend
+  (`TranslationCapabilities`) and exposes a device preference:
+  - `auto` (default) requests the GPU provider when the build ships one and falls back to
+    the CPU automatically when the provider cannot start (missing driver/libraries,
+    unsupported GPU). Once a provider fails in a process, `auto` sessions go straight to
+    the CPU.
+  - `gpu` requires the provider and surfaces its error (the Settings hint suggests
+    switching back to Automatic or CPU).
+  - `cpu` never loads a GPU provider.
+  Providers are registered with `error_on_failure()` so a failed registration is reported
+  instead of being swallowed by ONNX Runtime. `KOTOBA_ORT_LOG=1` streams verbose ONNX
+  Runtime diagnostics (provider registration, node placement) to stderr.
+  The quantised translation models mix ops handled by the GPU provider with ops that fall
+  back to the CPU (`MatMulInteger` / `DynamicQuantizeLinear` on the CUDA EP), so placement
+  is hybrid; see [BENCHMARKS.md](BENCHMARKS.md#gpu-translation-cuda) for measured numbers.
+- **Burn-in** selects hardware H.264 encoders (`h264_nvenc`, `h264_qsv`, `h264_amf`,
+  `h264_videotoolbox`) when the user chooses one; the encoder name is validated against
+  an allow-list before being passed to FFmpeg and falls back to `libx264` otherwise.
 
 ## Windows packaging
 
