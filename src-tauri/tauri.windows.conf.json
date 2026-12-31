@@ -2,7 +2,11 @@
   "$schema": "https://schema.tauri.app/config/2",
   "bundle": {
     "resources": {
-      "resources/DirectML.dll": ""
+      "resources/DirectML.dll": "",
+      "resources/msvcp140.dll": "",
+      "resources/msvcp140_1.dll": "",
+      "resources/vcruntime140.dll": "",
+      "resources/vcruntime140_1.dll": ""
     }
   }
 }
