@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">Kotoba Live — Fuji Caption Original Dark</title>
+  <desc id="desc">Rising vermilion sun, asymmetric Mount Fuji with a snowy summit, and two overlapping bilingual caption cards.</desc>
+  <defs>
+    <clipPath id="tile"><rect x="12" y="12" width="488" height="488" rx="120"/></clipPath>
+    
+      <linearGradient id="sky" x1="0" y1="0" x2="0.8" y2="1">
+        <stop stop-color="#34384F"/>
+        <stop offset="1" stop-color="#131725"/>
+      </linearGradient>
+      <linearGradient id="ground" x1="0" y1="0" x2="0.65" y2="1">
+        <stop stop-color="#30364D"/>
+        <stop offset="1" stop-color="#1B1E2E"/>
+      </linearGradient>
+      <linearGradient id="sun" x1="0.15" y1="0" x2="0.8" y2="1">
+        <stop stop-color="#F13D36"/>
+        <stop offset="1" stop-color="#CD252A"/>
+      </linearGradient>
+      <linearGradient id="fuji" x1="0.25" y1="0.1" x2="0.65" y2="1">
+        <stop stop-color="#63708A"/>
+        <stop offset="0.57" stop-color="#313A55"/>
+        <stop offset="1" stop-color="#545E78"/>
+      </linearGradient>
+      <linearGradient id="firstCaption" x1="0" y1="0" x2="0.5" y2="1">
+        <stop stop-color="#272D40"/>
+        <stop offset="1" stop-color="#171B2A"/>
+      </linearGradient>
+      <linearGradient id="lastCaption" x1="0" y1="0" x2="0.4" y2="1">
+        <stop stop-color="#FFF8EC"/>
+        <stop offset="1" stop-color="#FAE8D8"/>
+      </linearGradient>
+      <clipPath id="snowClip"><path d="M178 224 C226 194 263 160 289 139 Q294 135 301 135 H347 Q354 135 359 141 C391 171 427 199 471 225 C449 222 422 214 400 202 L410 220 Q389 211 366 193 L373 225 Q353 210 330 185 Q319 205 297 218 L300 197 Q302 187 294 190 Q269 214 241 225 L250 210 Q220 219 178 224 Z"/></clipPath>
+      <clipPath id="mountainClip"><path d="M12 312 C72 286 126 256 178 224 C226 194 263 160 289 139 Q294 135 301 135 H347 Q354 135 359 141 C402 181 449 215 500 241 V314 H348 L245 365 H12 Z"/></clipPath>
+      <clipPath id="sunClip"><circle cx="254" cy="219" r="166"/></clipPath>
+      <filter id="captionShadow" x="-35%" y="-30%" width="170%" height="185%" color-interpolation-filters="sRGB">
+        <feGaussianBlur in="SourceAlpha" stdDeviation="7"/>
+        <feOffset dx="0" dy="8"/>
+        <feFlood flood-color="#050712" flood-opacity=".44"/>
+        <feComposite in2="SourceAlpha" operator="in"/>
+        <feGaussianBlur stdDeviation="6"/>
+        <feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge>
+      </filter>
+    
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect x="12" y="12" width="488" height="488" fill="url(#sky)"/>
+    <circle cx="254" cy="219" r="166" fill="url(#sun)"/>
+    
+      <g clip-path="url(#sunClip)" opacity=".32">
+        <path d="M66 180H239 L260 186H66Z" fill="#FFB5A0"/>
+        <path d="M76 190H206" stroke="#FF8774" stroke-width="2.5" stroke-linecap="round"/>
+      </g>
+    
+    <rect x="12" y="314" width="488" height="186" fill="url(#ground)"/>
+    <path d="M12 312 C72 286 126 256 178 224 C226 194 263 160 289 139 Q294 135 301 135 H347 Q354 135 359 141 C402 181 449 215 500 241 V314 H348 L245 365 H12 Z" fill="url(#fuji)"/>
+    
+      <g clip-path="url(#mountainClip)">
+        <path d="M313 140 L271 226 L206 270 L113 319 L12 356 L12 312 Z" fill="#A2AEC1" opacity=".16"/>
+        <path d="M330 185 L307 259 L251 314 L348 314 L374 252 Z" fill="#1C2944" opacity=".22"/>
+        <path d="M365 167 L414 226 L462 261 L500 282 L500 241 Z" fill="#8A8DA9" opacity=".20"/>
+      </g>
+    <path d="M178 224 C226 194 263 160 289 139 Q294 135 301 135 H347 Q354 135 359 141 C391 171 427 199 471 225 C449 222 422 214 400 202 L410 220 Q389 211 366 193 L373 225 Q353 210 330 185 Q319 205 297 218 L300 197 Q302 187 294 190 Q269 214 241 225 L250 210 Q220 219 178 224 Z" fill="#FFF3E4"/>
+    
+      <g clip-path="url(#snowClip)">
+        <path d="M330 135 L330 185 L373 225 L366 193 L400 210 L471 225 L360 135 Z" fill="#E5CABE"/>
+        <path d="M346 135 L375 185 L400 210 L389 178 Z" fill="#D9BBAE" opacity=".72"/>
+        <path d="M294 135 L251 210 L178 224 L245 179 Z" fill="#FFFBF4" opacity=".45"/>
+      </g>
+    <g filter="url(#captionShadow)">
+      <path d="M132 258 H338 C360 258 377 274 377 298 V335 C377 357 360 373 338 373 H161 L132 393 Q123 400 123 387 V372 C105 367 94 352 94 333 V298 C94 274 110 258 132 258 Z" fill="url(#firstCaption)" stroke="#FFF3E4" stroke-width="6.5" stroke-linejoin="round"/>
+    </g>
+    <g filter="url(#captionShadow)">
+      <rect x="163" y="354" width="273" height="100" rx="36" fill="url(#lastCaption)"/>
+    </g>
+    <g fill="#FFF3E4" aria-label="日本語" transform="translate(155.05112 331.39936) scale(0.051118 -0.051118)"><path d="M277 335H723V109H277ZM277 453V668H723V453ZM154 789V-78H277V-12H723V-76H852V789Z" transform="translate(0 0)"/><path d="M436 849V655H59V533H365C287 378 160 234 19 157C47 133 86 87 107 57C163 92 215 136 264 186V80H436V-90H563V80H729V195C779 142 834 97 893 61C914 95 956 144 986 169C842 245 714 383 635 533H943V655H563V849ZM436 202H279C338 266 391 340 436 421ZM563 202V423C608 341 662 267 723 202Z" transform="translate(1000 0)"/><path d="M78 536V445H367V536ZM84 818V728H368V818ZM78 396V305H367V396ZM30 680V585H403V680ZM470 286V-90H583V-51H793V-86H910V286ZM583 56V179H793V56ZM398 444V339H974V444H888V648H671L682 719H938V821H434V719H565L555 648H450V546H539L521 444ZM655 546H773V444H637ZM75 254V-89H176V-50H374V254ZM176 159H272V45H176Z" transform="translate(2000 0)"/></g>
+      <g fill="#191D2D" aria-label="English" transform="translate(221.66200 414.94000) scale(0.044000 -0.044000)"><path d="M501 0H90V714H501V590H241V433H483V309H241V125H501Z" transform="translate(0 0)"/><path d="M388 556Q476 556 529.0 508.5Q582 461 582 356V0H433V319Q433 378 412.0 407.5Q391 437 345 437Q277 437 252.0 390.5Q227 344 227 257V0H78V546H192L212 476H220Q246 518 291.5 537.0Q337 556 388 556Z" transform="translate(560 0)"/><path d="M255 556Q356 556 413 476H417L429 546H555V-1Q555 -118 486.0 -179.0Q417 -240 282 -240Q224 -240 174.5 -233.0Q125 -226 78 -208V-89Q179 -131 291 -131Q406 -131 406 -7V4Q406 21 407.5 39.0Q409 57 410 71H406Q378 28 339.0 9.0Q300 -10 251 -10Q154 -10 99.5 64.5Q45 139 45 272Q45 406 101.0 481.0Q157 556 255 556ZM302 435Q197 435 197 270Q197 107 304 107Q361 107 388.5 139.5Q416 172 416 253V271Q416 359 389.0 397.0Q362 435 302 435Z" transform="translate(1217 0)"/><path d="M227 0H78V760H227Z" transform="translate(1850 0)"/><path d="M153 760Q186 760 210.0 744.5Q234 729 234 687Q234 646 210.0 630.0Q186 614 153 614Q119 614 95.5 630.0Q72 646 72 687Q72 729 95.5 744.5Q119 760 153 760ZM227 546V0H78V546Z" transform="translate(2155 0)"/><path d="M459 162Q459 79 400.5 34.5Q342 -10 226 -10Q169 -10 128.0 -2.5Q87 5 46 22V145Q90 125 141.0 112.0Q192 99 231 99Q275 99 293.5 112.0Q312 125 312 146Q312 160 304.5 171.0Q297 182 272.0 196.0Q247 210 194 232Q143 254 110.0 275.5Q77 297 61.0 327.5Q45 358 45 404Q45 480 104.0 518.0Q163 556 261 556Q312 556 358.0 546.0Q404 536 453 513L408 406Q368 423 332.0 434.5Q296 446 259 446Q193 446 193 410Q193 397 201.5 386.5Q210 376 234.5 364.0Q259 352 307 332Q354 313 388.0 292.5Q422 272 440.5 241.5Q459 211 459 162Z" transform="translate(2460 0)"/><path d="M227 605Q227 565 224.5 528.0Q222 491 220 476H228Q254 518 295.0 537.0Q336 556 386 556Q475 556 528.5 508.5Q582 461 582 356V0H433V319Q433 437 345 437Q278 437 252.5 390.5Q227 344 227 257V0H78V760H227Z" transform="translate(2957 0)"/></g>
+  </g>
+  <rect x="13.5" y="13.5" width="485" height="485" rx="118.5" fill="none" stroke="#77798E" stroke-opacity=".54" stroke-width="3"/>
+</svg>

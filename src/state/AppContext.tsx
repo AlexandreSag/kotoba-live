@@ -9,6 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { BrandMark } from "../components/BrandMark";
 import { api } from "../lib/api";
 import { describeError, normalizeError } from "../lib/errors";
 import { baseLanguage, uid } from "../lib/format";
@@ -783,23 +784,8 @@ function SplashScreen({ fatal, onRetry }: { fatal: ApiError | null; onRetry: () 
         textAlign: "center",
       }}
     >
-      <div
-        style={{
-          width: 52,
-          height: 52,
-          borderRadius: 15,
-          background: "linear-gradient(145deg, #e25a3b, #b8381e)",
-          color: "#fff8f2",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "center",
-          boxShadow: "0 12px 32px -12px rgba(184,56,30,.55)",
-        }}
-      >
-        <svg width="27" height="27" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-          <path d="M4 6.5C4 5.12 5.12 4 6.5 4h11C18.88 4 20 5.12 20 6.5v8c0 1.38-1.12 2.5-2.5 2.5H11l-4.2 3.15c-.66.5-1.6.02-1.6-.8V17H6.5C5.12 17 4 15.88 4 14.5v-8Z" stroke="currentColor" strokeWidth="1.7" strokeLinejoin="round" />
-          <path d="M8.2 9.2h7.6M8.2 12.2h4.6" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" />
-        </svg>
+      <div style={{ filter: "drop-shadow(0 18px 30px rgba(32, 35, 52, 0.28))" }}>
+        <BrandMark size={72} variant="original" />
       </div>
       <div style={{ fontFamily: "var(--font-display)", fontSize: 22, fontWeight: 600 }}>Kotoba Live</div>
       {fatal ? (

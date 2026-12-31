@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512" role="img" aria-labelledby="title desc">
+  <title id="title">Kotoba Live — Fuji Caption Minimal Dark</title>
+  <desc id="desc">Rising vermilion sun, asymmetric Mount Fuji with a snowy summit, and two overlapping bilingual caption cards.</desc>
+  <defs>
+    <clipPath id="tile"><rect x="12" y="12" width="488" height="488" rx="120"/></clipPath>
+    
+  </defs>
+  <g clip-path="url(#tile)">
+    <rect x="12" y="12" width="488" height="488" fill="#202334"/>
+    <circle cx="254" cy="219" r="166" fill="#E72D2C"/>
+    
+    <rect x="12" y="314" width="488" height="186" fill="#191C2B"/>
+    <path d="M12 312 C72 286 126 256 178 224 C226 194 263 160 289 139 Q294 135 301 135 H347 Q354 135 359 141 C402 181 449 215 500 241 V314 H348 L245 365 H12 Z" fill="#45516E"/>
+    
+    <path d="M178 224 C226 194 263 160 289 139 Q294 135 301 135 H347 Q354 135 359 141 C391 171 427 199 471 225 C449 222 422 214 400 202 L410 220 Q389 211 366 193 L373 225 Q353 210 330 185 Q319 205 297 218 L300 197 Q302 187 294 190 Q269 214 241 225 L250 210 Q220 219 178 224 Z" fill="#FFF3E4"/>
+    
+    <g>
+      <path d="M132 258 H338 C360 258 377 274 377 298 V335 C377 357 360 373 338 373 H161 L132 393 Q123 400 123 387 V372 C105 367 94 352 94 333 V298 C94 274 110 258 132 258 Z" fill="#191D2D" stroke="#FFF3E4" stroke-width="6.5" stroke-linejoin="round"/>
+    </g>
+    <g>
+      <rect x="163" y="354" width="273" height="100" rx="36" fill="#FFF3E4"/>
+    </g>
+    <rect x="144" y="306" width="181" height="17" rx="8.5" fill="#FFF3E4"/>
+      <rect x="212" y="397" width="182" height="17" rx="8.5" fill="#191D2D"/>
+  </g>
+  <rect x="13.5" y="13.5" width="485" height="485" rx="118.5" fill="none" stroke="#77798E" stroke-opacity=".54" stroke-width="3"/>
+</svg>

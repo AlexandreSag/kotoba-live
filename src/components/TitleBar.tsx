@@ -80,7 +80,7 @@ export function TitleBar() {
 
       <div className="titlebar-brand" data-tauri-drag-region>
         <span className="titlebar-mark">
-          <BrandMark size={17} />
+          <BrandMark size={24} variant="minimal" />
         </span>
         <span className="titlebar-name" data-tauri-drag-region>
           Kotoba Live
