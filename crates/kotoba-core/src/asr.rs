@@ -7,7 +7,7 @@ use std::time::Instant;
 use crate::error::{KotobaError, Result};
 use crate::languages::asr_code;
 use crate::models::ModelStore;
-use crate::text::{normalize_segments, split_segment_into_cues, words_to_segments};
+use crate::text::{file_cues, normalize_segments, words_to_segments};
 use crate::types::{Segment, TranscriptionStats};
 
 /// Recommended automatic thread count for TinyASR on this machine.
@@ -471,7 +471,7 @@ pub fn transcribe_blocks<B: AsRef<[f32]>>(
     // hours-long files stay listable, translatable and exportable without huge segments.
     let mut cues: Vec<Segment> = Vec::new();
     for seg in words_to_segments(&all_words) {
-        cues.extend(split_segment_into_cues(&seg, &[], 0));
+        cues.extend(file_cues(&seg));
     }
     let segments = normalize_segments(&cues);
     let transcribe_ms = transcribe_started.elapsed().as_millis() as u64;

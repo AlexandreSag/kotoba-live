@@ -428,6 +428,62 @@ pub fn normalized_prefix_count(text: &str, char_idx: usize) -> usize {
         .count()
 }
 
+/// Imported audio has final word timings. Keep pauses and word metadata whenever
+/// a cue cut lands on a word boundary. Interpolate only inside a single word.
+pub fn file_cues(seg: &Segment) -> Vec<Segment> {
+    let mut anchors = vec![(0, seg.start_ms)];
+    let mut n = 0;
+    for word in &seg.words {
+        n += normalized_char_count(&word.text);
+        anchors.push((n, word.end_ms));
+    }
+    if n != normalized_char_count(&seg.text) || n == 0 {
+        return split_segment_into_cues(seg, &[], 0);
+    }
+    let mut cues = split_segment_into_cues(seg, &anchors, 0);
+    let mut offset = 0;
+    for cue in &mut cues {
+        let start = anchors.partition_point(|a| a.0 <= offset) - 1;
+        offset += normalized_char_count(&cue.text);
+        let end = anchors.partition_point(|a| a.0 <= offset) - 1;
+        if start < end
+            && anchors[start].0 + normalized_char_count(&cue.text) == anchors[end].0
+            && anchors[end].0 == offset
+        {
+            let words = &seg.words[start..end];
+            cue.start_ms = words[0].start_ms;
+            cue.end_ms = words[words.len() - 1].end_ms.max(cue.start_ms + 120);
+            cue.words = words.to_vec();
+        }
+    }
+    cues
+}
+
+#[test]
+fn file_cues_preserve_pauses_and_word_times() {
+    let a = "これは長い映画の台詞です。";
+    let b = "次の台詞まで長い沈黙が続きます。";
+    let words = vec![
+        Word {
+            text: a.into(),
+            start_ms: 100,
+            end_ms: 1800,
+            join: false,
+        },
+        Word {
+            text: b.into(),
+            start_ms: 7000,
+            end_ms: 9800,
+            join: true,
+        },
+    ];
+    let seg = Segment::with_words(100, 9800, format!("{a}{b}"), words);
+    let cues = file_cues(&seg);
+    assert_eq!(cues.len(), 2);
+    assert_eq!((cues[0].end_ms, cues[1].start_ms), (1800, 7000));
+    assert_eq!(cues[1].words[0], seg.words[1]);
+}
+
 /// Interpolate a stream time (ms) for `abs_n` normalized characters using partial-update
 /// anchors `(normalized chars, stream time ms)` sorted by length, falling back to a linear
 /// distribution over the segment.
