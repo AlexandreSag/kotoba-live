@@ -1,10 +1,158 @@
 # Kotoba Live — Benchmarks
 
-Measured numbers from real runs of the release engine (`kotoba bench`) with the real
-downloaded model packs — no simulated timings. Every figure below can be reproduced with
-`scripts/bench.sh` on your own hardware.
+The 0.4.0 tests use real models with the CLI and the desktop capture pipeline.
+See the reproduction steps below. The earlier short-clip tables use `kotoba bench`
+through `scripts/bench.sh`.
 
-## Environment
+## 0.4.0 evaluation · 2027-01-01
+
+Two complete audio tracks from [FN42T38Ok4k](https://www.youtube.com/watch?v=FN42T38Ok4k)
+(A, 105.14 s) and [p8uEJBTwXoc](https://www.youtube.com/watch?v=p8uEJBTwXoc)
+(B, 67.07 s). Linux, i7-10750H, 62 GiB RAM, RTX 3060 Laptop 6 GiB.
+One pass per combination unless specified. The host was shared. These are development
+measurements, not guarantees. Import used the original WebM audio, with no subtitle
+tracks supplied to the engine. Live used 48 kHz stereo WAV playback in real time
+through a PulseAudio monitor in Xvfb. No video or dialogue is redistributed.
+
+### Import
+
+Wall seconds include startup, decoding, recognition, translation and JSON export.
+RSS is GNU time maximum resident set size in MiB (largest process, not a simultaneous
+sum of all children). VRAM is whole-device peak sampled at 200 ms. ASR-only TinyASR
+used beam 4. OPUS ran with CUDA. Qwen3 Q4_K_M ran through llama.cpp b13880 with
+automatic fitting. All three used the same TinyASR source, 19 cues on A and 9 on B.
+The matrix predates the addition of explicit alias enforcement. No aliases were used.
+
+| Engine and target | A seconds | A RSS / VRAM MiB | B seconds | B RSS / VRAM MiB | B chrF / 100 |
+|---|---:|---:|---:|---:|---:|
+| TinyASR JA | 3.10 | 216 / 1 | 1.60 | 183 / 1 | — |
+| faster-whisper large-v3 JA | 87.67 | 4035 / CPU | 51.33 | 3920 / CPU | — |
+| OPUS EN | 6.52 | 944 / 813 | 4.16 | 926 / 781 | 27.04 |
+| OPUS FR via EN | 9.67 | 1305 / 1439 | 6.13 | 1295 / 1439 | **38.59** |
+| Qwen3 4B EN | 10.46 | 2707 / 3157 | 5.77 | 2707 / 3155 | 31.56 |
+| Qwen3 4B FR | 11.14 | 2707 / 3157 | 5.88 | 2707 / 3155 | 28.49 |
+| Qwen3 8B EN | 22.34 | 5125 / 4773 | 13.35 | 5125 / 4771 | **32.35** |
+| Qwen3 8B FR | 25.11 | 5125 / 4773 | 14.21 | 5121 / 4771 | 35.13 |
+
+A has Japanese rolling automatic captions, an imperfect reference. Character error
+rate was **23.04% TinyASR vs 7.05% faster-whisper**. B has English and French captions
+including production cards, no Japanese reference in the test set. No CER is claimed
+for B or translation score for A. chrF uses alphanumeric NFKC text, n=1…6, β=2,
+on the whole track. Scores are not directly comparable to tokenized BLEU or a
+listening panel. The direct 8B model won EN here. The lighter pivot won FR.
+
+The integrated faster-whisper 1.2.1 CPU INT8 run used four threads, beam 3,
+temperature zero, word timestamps and windows cut near quiet intervals. It produced
+29 and 14 cues. A separate preliminary whole-file five-thread beam-5 experiment
+took 71.48 and 226.66 seconds excluding model load. Those settings and load differed.
+
+**Name and dialogue audit.** On B we checked three audible names (Yuji Itadori,
+Sukuna and Panda), accepting phonetic katakana. TinyASR recovered 0/3 as intended,
+even in a separate run with the three Japanese hints. Whisper recovered 3/3
+phonetically, without canonical kanji for the first two. No unassisted translation
+of the TinyASR text recovered all three. On A Whisper itself alternated between
+Denji and Renji. A glossary is useful only when the underlying mapping is correct.
+
+A qualitative review of B exposed fluent but invented greetings in OPUS, a
+misplaced reference to Jacob in 4B French, and an invented name in 8B French.
+On the distrust line, 8B preserved the plural addressee in French, while 4B
+changed the meaning entirely. All three struggled with the last challenge.
+These are observations from output inspection. There was no independent native
+speaker rating or blind naturalness study. Neither structural checks nor
+context make the output publication-ready without review.
+
+**Memory and timing controls.** B plus 1,800 seconds of generated silence, FLAC,
+fixed JA, same beam, before and after the streaming change alone, byte-identical
+SRT. Peak RSS fell from 315,220 to 200,112 KiB (−36.5%). Wall time was 4.37 vs
+4.50 s. This isolates PCM retention. Dense speech still grows the word list.
+After the separate word alignment change, B cue one ended at 5.280 s instead of
+8.259 s (reference 5.255 s). A 300-frame 1080p30 test source encoded with
+system FFmpeg h264_nvenc p4/hq. No new NVENC speedup was measured.
+
+A separate **assisted** run on B with Qwen3 4B and two manually supplied mappings
+(`板取裕二=Yuji Itadori`, `少な=Sukuna`) preserved both names in EN and FR.
+That is 2/2 supplied terms, not spontaneous name recognition. The metaphor in the
+opening line was still mistranslated. The original Japanese, all nine cue boundaries and word metadata matched
+the unassisted import. chrF reached 33.73 EN and 32.42 FR in this assisted run.
+
+### Live
+
+Development build with CUDA, balanced OPUS, beam 4, session learning enabled,
+Japanese fixed, three hints on B. The replay used the live changes from 209f30d
+before the final queue bounds and stop-drain change. The release Linux packages
+use CPU ONNX. Timestamps measure backend snapshots, not optical display latency.
+The time origin is the playback command aligned with the actual recording by
+waveform correlation. Latencies are relative to the last ASR word end, not the
+start of speech. B EN and FR were repeated after concurrent ASR/build work ended.
+
+| Track | First JA ms | Corrections ms | Final JA ms | Updated translation ms | Final translation ms | RSS / GPU MiB |
+|---|---:|---:|---:|---:|---:|---:|
+| A JA | 493 / 930 | 453 / 1650 | 3613 / 9716 | — | — | 333 / 341 |
+| A EN | 572 / 1255 | 525 / 2055 | 2834 / 9087 | 663 / 1559 | 2840 / 9264 | 973 / 1153 |
+| A FR | 578 / 1118 | 545 / 1947 | 3999 / 9771 | 770 / 1820 | 4243 / 9875 | 1133 / 3564 |
+| B JA | 440 / 1002 | 477 / 1288 | 2815 / 5929 | — | — | 305 / 341 |
+| B EN | 608 / 893 | 513 / 1139 | 3002 / 6526 | 661 / 1123 | 3003 / 6571 | 960 / 3460 |
+| B FR | 468 / 1016 | 542 / 1324 | 2887 / 6212 | 788 / 1501 | 2888 / 6508 | 1102 / 1847 |
+| B EN under load | 829 / 2086 | 619 / 2061 | 3143 / 6180 | 832 / 2146 | 3216 / 6230 | 951 / 1153 |
+| B FR under load | 652 / 2000 | 580 / 2147 | 3276 / 9248 | 967 / 2743 | 3545 / 9494 | 1114 / 1847 |
+
+Each latency cell is median / P95. First means a changed partial after an empty
+snapshot. A substring already present in the last 12 s is classified separately
+as a replay (can also be genuine repetition). Corrections are visible changes
+that cease to extend the normalized open phrase. Translation updates count a
+changed nonempty partial translation. Final means the first snapshot of each
+committed ID, excluding the end-of-session paragraph rewrite. The last translation
+may not have arrived for every ID before that rewrite. GPU samples are device-wide
+and include other processes. No DirectML inference measurements were made.
+
+| Track | First / extension / correction / replay counts | Replay P95 ms | Accuracy |
+|---|---:|---:|---:|
+| A JA | 21 / 51 / 48 / 5 | 9294 | CER 17.89% |
+| A EN | 22 / 51 / 50 / 2 | 2651 | CER 12.74% |
+| A FR | 20 / 58 / 38 / 7 | 9186 | CER 17.89% |
+| B JA | 11 / 23 / 27 / 0 | — | no JA reference |
+| B EN | 9 / 23 / 28 / 1 | 1784 | chrF 28.13 |
+| B FR | 10 / 24 / 28 / 1 | 2054 | chrF 39.49 |
+
+The 0.5–0.6 s objective holds approximately for median initial source display in
+these runs, not for tail latency, translation or finalization. On A an already
+visible phrase was committed in fragments after a pause. The remainder reappeared
+over nine seconds late. Do not equate time to first text with stable captions.
+The earlier 0.3.1 tables below used a different fresh-partial metric.
+
+The signed Debian build (8ee8d74, CPU ONNX) also ran B in FR while CPU Whisper
+was active. It saved all 13 cues with translations. First display was 1006 / 2377 ms,
+corrections 1089 / 1950 ms, final source 4949 / 10748 ms and final translations
+5212 / 11376 ms. Peak app RSS was 1756 MiB. This stress test is not a controlled
+CPU versus CUDA comparison.
+
+### Reproduce
+
+Use authorized local media and VTT files. The CLI flags below use beam 4 by default.
+Run the same command without --to for source only, or without --studio for OPUS.
+Set the translation device in the data directory for OPUS. For the Whisper comparison
+use --whisper /absolute/model/folder --device cpu --threads 4 --beam 3.
+
+```bash
+/usr/bin/time -v kotoba transcribe B.webm --language ja --to fr --no-history \
+  --format json --out B.json --studio /models/Qwen3-4B-Q4_K_M.gguf
+python3 scripts/score_subtitles.py B.json --target B.fr.vtt
+python3 scripts/score_subtitles.py A.json --ja A.ja.vtt
+python3 scripts/score_subtitles.py run-directory --source B.16k.wav --target B.fr.vtt
+```
+
+For live use a fresh KOTOBA_DATA_DIR at run-directory/data with recording enabled.
+Set KOTOBA_TRACE to run-directory/trace/live.jsonl, select system capture, start
+listening, record epoch milliseconds in trace/play_start.txt immediately before
+paplay, then stop after the tail. Keep the saved recording. The alignment WAV
+is the same playback audio converted to 16 kHz mono signed PCM16. Install numpy
+for live scoring. Optional samples.csv (rss_kb) and gpu.csv (mem_used_mb) supply
+peak memory. JSON metrics contain [count, median, P95] or null for missing data.
+Traces contain private dialogue. Do not upload them with a benchmark report.
+
+## Earlier measurements (0.3.1 and prior)
+
+### Environment
 
 | Component        | Value                                                                 |
 | ---------------- | --------------------------------------------------------------------- |
