@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Instant;
 
-use kotoba_core::asr::{transcribe_pcm, LanguageMode, TranscribeOptions};
+use kotoba_core::asr::{transcribe_blocks, LanguageMode, TranscribeOptions};
 use kotoba_core::audio::{BurnOptions, Ffmpeg};
 use kotoba_core::languages::{asr_code, base_language, translation_code};
 use kotoba_core::settings::SubtitleStyle;
@@ -131,31 +131,7 @@ fn run_file_job_inner(
         0.05,
         Some(media.file_name.clone()),
     );
-    let mut last_decode_report = 0f32;
-    let pcm = ff
-        .decode_pcm(path, Some(cancel.as_ref()), |secs| {
-            let frac = if media.duration_ms > 0 {
-                (secs * 1000.0 / media.duration_ms as f32).clamp(0.0, 1.0)
-            } else {
-                0.0
-            };
-            if frac >= last_decode_report + 0.01 || frac >= 1.0 {
-                last_decode_report = frac;
-                emit_progress(
-                    app,
-                    job_id,
-                    kotoba_core::JobPhase::DecodingAudio,
-                    frac,
-                    0.05 + 0.17 * frac,
-                    None,
-                );
-            }
-        })
-        .map_err(ApiError::from)?;
-    if cancel.load(Ordering::Relaxed) {
-        return Err(KotobaError::Cancelled.into());
-    }
-
+    let blocks = ff.pcm_blocks(path).map_err(ApiError::from)?;
     // Resolve the language mode, applying the Japanese script preference to plain `ja`.
     let mut mode = LanguageMode::parse(&request.language);
     if let LanguageMode::Fixed(code) = &mode {
@@ -200,9 +176,10 @@ fn run_file_job_inner(
     };
     let mut last_report = 0f32;
     let t_asr = Instant::now();
-    let outcome = transcribe_pcm(
+    let outcome = transcribe_blocks(
         &state.inner.store,
-        &pcm,
+        blocks,
+        media.duration_ms,
         &options,
         cancel.as_ref(),
         &mut |frac| {
@@ -238,7 +215,7 @@ fn run_file_job_inner(
         outcome.language.clone(),
     );
     transcript.media_path = Some(media.path.clone());
-    transcript.duration_ms = media.duration_ms.max((pcm.len() as u64 * 1000) / 16_000);
+    transcript.duration_ms = media.duration_ms.max(outcome.stats.audio_duration_ms);
     transcript.media = Some(media);
     transcript.detected_language = outcome.detected_language.clone();
     transcript.language_confidence = outcome.language_confidence;

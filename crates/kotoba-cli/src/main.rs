@@ -440,23 +440,6 @@ fn transcribe_pipeline(ctx: &Ctx, a: &TranscribeArgs) -> Result<Transcript> {
             media.duration_ms
         );
     }
-    let decode_started = Instant::now();
-    let pcm = ff.decode_pcm(path, None, |secs| {
-        if !a.quiet && media.duration_ms > 0 {
-            eprint!(
-                "\rDecoding audio… {:.0}%",
-                (secs * 1000.0 / media.duration_ms as f32 * 100.0).min(100.0)
-            );
-        }
-    })?;
-    if !a.quiet {
-        eprintln!(
-            "\rAudio decoded in {:?} ({} samples, {:.2} s)",
-            decode_started.elapsed(),
-            pcm.len(),
-            pcm.len() as f32 / 16000.0
-        );
-    }
     let options = TranscribeOptions {
         language: LanguageMode::parse(&a.language),
         beam: a.beam,
@@ -465,11 +448,18 @@ fn transcribe_pipeline(ctx: &Ctx, a: &TranscribeArgs) -> Result<Transcript> {
     };
     let cancel = AtomicBool::new(false);
     let started = Instant::now();
-    let outcome = transcribe_pcm(&ctx.store, &pcm, &options, &cancel, &mut |frac| {
-        if !a.quiet {
-            eprint!("\rTranscribing… {:.0}%", frac * 100.0);
-        }
-    })?;
+    let outcome = kotoba_core::asr::transcribe_blocks(
+        &ctx.store,
+        ff.pcm_blocks(path)?,
+        media.duration_ms,
+        &options,
+        &cancel,
+        &mut |frac| {
+            if !a.quiet {
+                eprint!("\rTranscribing… {:.0}%", frac * 100.0);
+            }
+        },
+    )?;
     if !a.quiet {
         eprintln!(
             "\rTranscribed {} segments in {:?} (RTF {:.3}, model load {} ms)",
@@ -485,7 +475,7 @@ fn transcribe_pipeline(ctx: &Ctx, a: &TranscribeArgs) -> Result<Transcript> {
         outcome.language.clone(),
     );
     transcript.media_path = Some(media.path.clone());
-    transcript.duration_ms = media.duration_ms.max((pcm.len() as u64 * 1000) / 16000);
+    transcript.duration_ms = media.duration_ms.max(outcome.stats.audio_duration_ms);
     transcript.media = Some(media);
     transcript.detected_language = outcome.detected_language.clone();
     transcript.language_confidence = outcome.language_confidence;

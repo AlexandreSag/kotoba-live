@@ -33,6 +33,15 @@ pub struct Ffmpeg {
     version: String,
 }
 
+// Reap FFmpeg even when LID, ASR or the consumer exits early.
+struct Decoder(Child);
+impl Drop for Decoder {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
 impl Ffmpeg {
     /// Discover working FFmpeg and FFprobe binaries.
     pub fn discover() -> Result<Self> {
@@ -166,6 +175,23 @@ impl Ffmpeg {
         cancel: Option<&AtomicBool>,
         mut on_seconds: impl FnMut(f32),
     ) -> Result<Vec<f32>> {
+        let mut samples = Vec::new();
+        let mut next = 8000;
+        for block in self.pcm_blocks(path)? {
+            if cancel.is_some_and(|c| c.load(Ordering::Relaxed)) {
+                return Err(KotobaError::Cancelled);
+            }
+            samples.extend(block?);
+            if samples.len() >= next {
+                on_seconds(samples.len() as f32 / 16000.);
+                next = samples.len() + 8000;
+            }
+        }
+        Ok(samples)
+    }
+
+    /// Pull 250 ms at a time. Pipe backpressure bounds audio memory.
+    pub fn pcm_blocks(&self, path: &Path) -> Result<impl Iterator<Item = Result<Vec<f32>>>> {
         let mut cmd = hidden_command(&self.ffmpeg);
         cmd.args(["-hide_banner", "-nostdin", "-v", "error", "-i"])
             .arg(path)
@@ -188,75 +214,58 @@ impl Ffmpeg {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .stdin(Stdio::null());
-        let mut child = cmd
+        let child = cmd
             .spawn()
             .map_err(|e| KotobaError::Ffmpeg(format!("cannot start ffmpeg: {e}")))?;
-        let stdout = child.stdout.take().expect("piped stdout");
-        let stderr = child.stderr.take().expect("piped stderr");
-        let stderr_handle = thread::spawn(move || {
-            let mut s = String::new();
-            let mut r = BufReader::new(stderr);
-            let _ = r.read_to_string(&mut s);
-            s
-        });
-        let mut reader = BufReader::with_capacity(64 * 1024, stdout);
-        let mut raw = vec![0u8; 64 * 1024];
-        let mut leftover: Vec<u8> = Vec::with_capacity(8);
-        let mut samples: Vec<f32> = Vec::new();
-        let mut next_report = 0.5f32;
-        loop {
-            if cancel.map(|c| c.load(Ordering::Relaxed)).unwrap_or(false) {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err(KotobaError::Cancelled);
+        let mut decoder = Decoder(child);
+        let mut stdout = BufReader::new(decoder.0.stdout.take().unwrap());
+        let mut stderr = decoder.0.stderr.take().unwrap();
+        let mut errors = Some(thread::spawn(move || {
+            let mut prefix = Vec::new();
+            let _ = stderr.by_ref().take(16384).read_to_end(&mut prefix);
+            let _ = std::io::copy(&mut stderr, &mut std::io::sink());
+            String::from_utf8_lossy(&prefix).into_owned()
+        }));
+        let mut empty = true;
+        let mut raw = Vec::with_capacity(16000);
+        Ok(std::iter::from_fn(move || {
+            errors.as_ref()?;
+            raw.clear();
+            if let Err(e) = stdout.by_ref().take(16000).read_to_end(&mut raw) {
+                errors.take();
+                return Some(Err(KotobaError::Ffmpeg(e.to_string())));
             }
-            let n = match reader.read(&mut raw) {
-                Ok(0) => break,
-                Ok(n) => n,
-                Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
-                Err(e) => {
-                    let _ = child.kill();
-                    let _ = child.wait();
-                    return Err(KotobaError::Ffmpeg(format!("reading ffmpeg output: {e}")));
-                }
-            };
-            leftover.extend_from_slice(&raw[..n]);
-            let complete = leftover.len() / 4 * 4;
-            if complete > 0 {
-                samples.reserve(complete / 4);
-                for chunk in leftover[..complete].as_chunks::<4>().0 {
-                    let v = f32::from_le_bytes(*chunk);
-                    samples.push(if v.is_finite() {
-                        v.clamp(-1.0, 1.0)
-                    } else {
-                        0.0
-                    });
-                }
-                leftover.drain(..complete);
-                let secs = samples.len() as f32 / 16_000.0;
-                if secs >= next_report {
-                    on_seconds(secs);
-                    next_report = secs + 0.5;
-                }
+            if !raw.len().is_multiple_of(4) {
+                errors.take();
+                return Some(Err(KotobaError::Ffmpeg("truncated PCM sample".into())));
             }
-        }
-        let status = child
-            .wait()
-            .map_err(|e| KotobaError::Ffmpeg(format!("waiting for ffmpeg: {e}")))?;
-        let stderr_text = stderr_handle.join().unwrap_or_default();
-        if !status.success() {
-            return Err(KotobaError::Ffmpeg(format!(
-                "ffmpeg: {}",
-                stderr_text.trim()
-            )));
-        }
-        if samples.is_empty() {
-            return Err(KotobaError::NoMedia(format!(
-                "{} has no decodable audio stream",
-                path.display()
-            )));
-        }
-        Ok(samples)
+            if !raw.is_empty() {
+                empty = false;
+                return Some(Ok(raw
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .map(|b| {
+                        let v = f32::from_le_bytes(*b);
+                        if v.is_finite() {
+                            v.clamp(-1., 1.)
+                        } else {
+                            0.
+                        }
+                    })
+                    .collect()));
+            }
+            let status = decoder.0.wait();
+            let message = errors.take()?.join().unwrap_or_default();
+            match status {
+                Err(e) => Some(Err(KotobaError::Ffmpeg(e.to_string()))),
+                Ok(s) if !s.success() => Some(Err(KotobaError::Ffmpeg(format!("{s}: {message}")))),
+                _ if empty => Some(Err(KotobaError::NoMedia(
+                    "no decodable audio stream".into(),
+                ))),
+                _ => None,
+            }
+        }))
     }
 
     /// Burn an ASS subtitle file into a video. Returns the path written.

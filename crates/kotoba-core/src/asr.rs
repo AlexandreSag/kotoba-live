@@ -338,12 +338,41 @@ pub fn transcribe_pcm(
     cancel: &AtomicBool,
     on_progress: &mut dyn FnMut(f32),
 ) -> Result<TranscribeOutcome> {
-    if pcm.is_empty() {
+    transcribe_blocks(
+        store,
+        pcm.chunks(4000).map(Ok),
+        pcm.len() as u64 / 16,
+        options,
+        cancel,
+        on_progress,
+    )
+}
+
+pub fn transcribe_blocks<B: AsRef<[f32]>>(
+    store: &ModelStore,
+    mut blocks: impl Iterator<Item = Result<B>>,
+    duration_ms: u64,
+    options: &TranscribeOptions,
+    cancel: &AtomicBool,
+    on_progress: &mut dyn FnMut(f32),
+) -> Result<TranscribeOutcome> {
+    let mut prefix = Vec::new();
+    let limit = if matches!(options.language, LanguageMode::Auto) {
+        30 * 16000
+    } else {
+        1
+    };
+    while prefix.len() < limit {
+        if cancel.load(Ordering::Relaxed) {
+            return Err(KotobaError::Cancelled);
+        }
+        let Some(block) = blocks.next() else { break };
+        prefix.extend_from_slice(block?.as_ref());
+    }
+    if prefix.is_empty() {
         return Err(KotobaError::NoSpeech);
     }
-    let started = Instant::now();
-    let audio_duration_ms = (pcm.len() as u64 * 1000) / 16_000;
-
+    let pcm = &prefix;
     // ---- 1. Decide which language / pack to use --------------------------------------
     let (language, detected_language, language_confidence) = match &options.language {
         LanguageMode::Fixed(lang) => (asr_code(lang), None, None),
@@ -399,26 +428,33 @@ pub fn transcribe_pcm(
     }
 
     let mut all_words: Vec<tinyasr::Word> = Vec::new();
-    let chunk = 4_000usize; // 0.25 s at 16 kHz → responsive cancellation
-    let total = pcm.len();
-    let mut pushed = 0usize;
+    let mut pushed = 0u64;
     let mut last_progress = 0f32;
-    while pushed < total {
+    let mut feed = |block: &[f32]| -> Result<()> {
         if cancel.load(Ordering::Relaxed) {
             return Err(KotobaError::Cancelled);
         }
-        let end = (pushed + chunk).min(total);
-        transcription.push(&pcm[pushed..end]);
-        pushed = end;
+        transcription.push(block);
+        pushed += block.len() as u64;
         for piece in transcription.by_ref() {
             all_words.extend(piece);
         }
-        let fraction = pushed as f32 / total as f32;
-        if fraction >= last_progress + 0.005 || pushed == total {
-            last_progress = fraction;
-            on_progress(fraction);
+        if duration_ms > 0 {
+            let fraction = (pushed as f32 / 16. / duration_ms as f32).min(0.999);
+            if fraction >= last_progress + 0.005 {
+                last_progress = fraction;
+                on_progress(fraction);
+            }
         }
+        Ok(())
+    };
+    for block in prefix.chunks(4000) {
+        feed(block)?;
     }
+    for block in blocks {
+        feed(block?.as_ref())?;
+    }
+    let audio_duration_ms = pushed / 16;
     transcription.finish();
     for piece in transcription.by_ref() {
         if cancel.load(Ordering::Relaxed) {
@@ -455,7 +491,7 @@ pub fn transcribe_pcm(
         model_load_ms: Some(model_load_ms),
         translation_ms: None,
     };
-    let _ = started;
+
     Ok(TranscribeOutcome {
         language: runtime.resolved_language.clone(),
         detected_language,
