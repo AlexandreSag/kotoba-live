@@ -406,13 +406,26 @@ The resulting packages are written to `/target/release/bundle/deb/` and
 `/target/release/bundle/appimage/`, each with a `.sig` updater signature. Copies of the
 verified build are kept in `artifacts/` (ignored by git).
 
+## 0.4.0 release validation
+
+[Windows and Linux release build](https://github.com/AlexandreSag/kotoba-live/actions/runs/53130141862)
+at `8ee8d74`. The native Windows runner opened the application window. The installer
+includes DirectML, the Visual C++ libraries, FFmpeg and the offline WebView2 runtime.
+This does not test DirectML inference, WASAPI or an installed upgrade on Windows.
+The Debian binary ran Japanese system-audio capture and French translation in Xvfb.
+The [published feed](https://github.com/AlexandreSag/kotoba-live/releases/latest/download/latest.json)
+matched the verified draft at publication. The Windows NSIS package, AppImage and
+Debian package all passed updater signature and signed-version checks.
+
 ## Tests and benchmarks
 
 | Suite | Command | Result (this build) |
 | --- | --- | --- |
 | Frontend typecheck | `npm run typecheck` | clean |
 | Frontend unit tests (Vitest) | `npm test` | 56 passed in 5 files |
-| Rust core + CLI tests | `cargo test -p kotoba-core -p kotoba-cli` | 64 passed |
+| Rust core + CLI tests | `cargo test -p kotoba-core -p kotoba-cli` | 69 passed |
+| Linux desktop tests | `cargo test -p kotoba-live --lib` | 2 passed |
+| Benchmark scoring | `python3 -m unittest discover -s scripts` | 2 passed |
 | Lint / format | `cargo fmt --all -- --check` · `cargo clippy -p kotoba-core -p kotoba-cli --all-targets -- -D warnings` | clean |
 | Desktop check | `cargo check -p kotoba-live` (CI installs Tauri deps first) | clean |
 

@@ -50,6 +50,9 @@ React/TypeScript interface.
 | `settings.rs` | `AppSettings` persisted as JSON with forward-compatible defaults and sanitisation |
 | `models.rs` | Embedded manifest, `ModelStore`, resume + SHA-256 verified downloads, routes |
 | `asr.rs` | TinyASR runtime wrapping, streaming sessions, language identification (tinylid) |
+| `glossary.rs` | Bounded live vocabulary, session-only learned terms |
+| `whisper.rs`, `whisper.py` | Local CTranslate2 subprocess, PCM windows, word timing and cancellation |
+| `studio.rs` | Local llama.cpp lifecycle, contextual translation, glossary and response validation |
 | `translate.rs` | ONNX Runtime translation (Marian / M2M100), KV-cache decoding, tokenizer patching, cache |
 | `audio.rs` | FFmpeg discovery (env / sidecar / `PATH`), probing, PCM decoding, subtitle burn-in |
 | `resampler.rs`, `wav.rs` | Streaming windowed-sinc resampler (to 16 kHz mono) and WAV writer |

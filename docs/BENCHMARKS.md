@@ -75,6 +75,24 @@ That is 2/2 supplied terms, not spontaneous name recognition. The metaphor in th
 opening line was still mistranslated. The original Japanese, all nine cue boundaries and word metadata matched
 the unassisted import. chrF reached 33.73 EN and 32.42 FR in this assisted run.
 
+**End-to-end Studio on B.** The final CLI engine (9410494) also ran both
+stages together on CPU, with faster-whisper large-v3 INT8 (beam 3, five threads)
+then Qwen3 8B Q4_K_M. No external glossary was supplied. Each language had a
+fresh ASR pass. There were 14 translated cues per language.
+
+| Target | Wall s | Translation s | Max RSS MiB | chrF / 100 |
+|---|---:|---:|---:|---:|
+| EN | 128.53 | 75.66 | 5969 | **40.87** |
+| FR | 176.79 | 86.12 | 5976 | **44.84** |
+
+The FR transcription overlapped the Debian live test. These wall times do not
+isolate language effects. Both scores improved over TinyASR + OPUS on this track,
+but the experiment changes recognition, segmentation and translation together.
+The additional Panda line survived in both languages. The French output repeated
+the curse-chain clause across two cues and lost the Sukuna name. English rendered
+the name as Skuna. Neither result reliably conveyed Jacob's Ladder. A higher
+character-overlap score still warrants a manual pass.
+
 ### Live
 
 Development build with CUDA, balanced OPUS, beam 4, session learning enabled,
@@ -124,7 +142,11 @@ The signed Debian build (8ee8d74, CPU ONNX) also ran B in FR while CPU Whisper
 was active. It saved all 13 cues with translations. First display was 1006 / 2377 ms,
 corrections 1089 / 1950 ms, final source 4949 / 10748 ms and final translations
 5212 / 11376 ms. Peak app RSS was 1756 MiB. This stress test is not a controlled
-CPU versus CUDA comparison.
+CPU versus CUDA comparison. Repeating the same Debian test without a concurrent
+import produced 11/11 translated cues and 38.65 chrF. First display was 737 / 2431 ms
+(8 new partial starts), corrections 882 / 1860 ms, final source 3063 / 7900 ms and
+final translations 3354 / 8082 ms. Peak app RSS was 1738 MiB. The packaged CPU
+build missed the initial display target in both runs.
 
 ### Reproduce
 

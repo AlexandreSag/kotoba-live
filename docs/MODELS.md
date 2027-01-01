@@ -233,3 +233,15 @@ kotoba transcribe film.mkv --language ja --to fr --device cpu \
 ```
 
 Omit either engine flag to use the standard engine for that step.
+
+
+### GGUF files tested for 0.4.0
+
+The downloaded bytes matched the SHA-256 digests in Hugging Face LFS metadata.
+These identify the test files. The file picker checks the GGUF header and
+extension only. It cannot certify arbitrary models.
+
+| Repository revision | Quantization | SHA-256 |
+| --- | --- | --- |
+| [Qwen3 4B](https://huggingface.co/Qwen/Qwen3-4B-GGUF/tree/bc640142c66e1fdd12af0bd68f40445458f3869b) | Q4_K_M | `7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5` |
+| [Qwen3 8B](https://huggingface.co/Qwen/Qwen3-8B-GGUF/tree/7c41481f57cb95916b40956ab2f0b139b296d974) | Q4_K_M | `d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785` |
