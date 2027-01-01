@@ -176,7 +176,11 @@ fn run_file_job_inner(
         language: mode,
         beam: request.beam.clamp(1, 8),
         threads: request.threads.min(64),
-        context_phrases: request.context_phrases.clone(),
+        context_phrases: if request.studio_model.is_some() {
+            kotoba_core::studio::hotwords(&request.context_phrases)
+        } else {
+            request.context_phrases.clone()
+        },
     };
     let mut last_report = 0f32;
     let mut report = |frac: f32| {

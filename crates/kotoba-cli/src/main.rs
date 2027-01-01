@@ -459,7 +459,11 @@ fn transcribe_pipeline(ctx: &Ctx, a: &TranscribeArgs) -> Result<Transcript> {
         language: LanguageMode::parse(&a.language),
         beam: a.beam,
         threads: a.threads,
-        context_phrases: a.context.clone(),
+        context_phrases: if a.studio.is_some() {
+            kotoba_core::studio::hotwords(&a.context)
+        } else {
+            a.context.clone()
+        },
     };
     let cancel = AtomicBool::new(false);
     let started = Instant::now();

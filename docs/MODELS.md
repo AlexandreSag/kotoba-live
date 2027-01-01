@@ -176,3 +176,60 @@ ASR bruitées, il n'est pas embarqué ; le pivot `tr-ja-en` + `tr-en-fr` reste u
 - **FFmpeg** — GPL/LGPL (sidecar binaries, unmodified).
 - **Lucide** icons — ISC.
 - **Inter** typeface — SIL Open Font License 1.1.
+
+## Optional Studio engines (0.4)
+
+TinyASR, OPUS-MT and the existing model manager work without extra software. The
+optional engines below use files you install locally. Their executables and weights
+are outside the managed pack catalogue. Use trusted binaries and check the publisher's
+hashes and licence before opening a file. No model is included in the installers.
+
+### Direct translation
+
+1. Install [llama.cpp](https://github.com/ggml-org/llama.cpp/releases/tag/b13880)
+   (MIT, tested with b13880) with its libraries. Put llama-server on PATH or set
+   KOTOBA_LLAMA_SERVER to its full executable path before launching Kotoba.
+2. Download a chat GGUF, for example [Qwen3 4B](https://huggingface.co/Qwen/Qwen3-4B-GGUF)
+   or [Qwen3 8B](https://huggingface.co/Qwen/Qwen3-8B-GGUF), both Apache-2.0. The
+   Q4_K_M files occupy about 2.4 and 4.7 GiB. Allow additional memory for inference.
+3. Choose a translation language, **Studio** and the GGUF file on Import.
+   Settings → Translation selects CPU, GPU or automatic fitting. GPU offload depends
+   on the llama.cpp build. On a small GPU start with 4B and Auto. The path is
+   remembered on this machine. Choose the file again to switch models.
+4. Use the vocabulary field for exact, case-sensitive mappings such as
+   `板取裕二=Yuji Itadori, 少な=Sukuna` only when these spellings reliably identify
+   the characters in this file. Matching is literal, including inside longer words.
+   The source and times stay unchanged. A missing required spelling fails the batch.
+
+A temporary authenticated llama-server binds only to 127.0.0.1. Requests disable
+environment proxies and redirects. A first pass gathers proposed names from the
+whole file. Each group of six cues has up to three preceding and following cues
+and prior translations. JSON keys, count and non-empty text are validated before
+applying results. Semantic omissions, inventions and inconsistent names are still
+possible. Review the output. Studio does not identify speakers by voice.
+
+### Alternative speech recognition
+
+Use a dedicated Python environment with faster-whisper installed (tested with
+Python 3.12 and faster-whisper 1.2.1). Set KOTOBA_WHISPER_PYTHON to the absolute
+path of its python or python.exe. Download the complete
+[Systran faster-whisper-large-v3 folder](https://huggingface.co/Systran/faster-whisper-large-v3)
+(MIT on the conversion card, [original weights](https://huggingface.co/openai/whisper-large-v3)
+listed as Apache-2.0). Choose the folder containing model.bin in Import. The helper
+runs offline in isolated Python mode. CPU uses INT8. GPU requires a compatible
+CTranslate2 CUDA runtime, independently of ONNX DirectML. Choose CPU if unavailable.
+The worker keeps one model and cuts near a low-energy interval every 50–60 s.
+Speech crossing a cut can be lost. Automatic language selection locks after the
+first nonempty window. Select TinyASR to return to the default engine.
+
+Example after installation, with absolute local paths
+
+```sh
+export KOTOBA_LLAMA_SERVER=/opt/llama/llama-server
+export KOTOBA_WHISPER_PYTHON=/opt/whisper/bin/python
+kotoba transcribe film.mkv --language ja --to fr --device cpu \
+  --whisper /models/faster-whisper-large-v3 --studio /models/Qwen3-4B-Q4_K_M.gguf \
+  --format json --out film.json
+```
+
+Omit either engine flag to use the standard engine for that step.

@@ -189,6 +189,65 @@ fn validate(reply: &Value, n: usize) -> Result<Vec<String>> {
         .collect()
 }
 
+/// Keep the recognition vocabulary independent of translated spellings.
+pub fn hotwords(terms: &[String]) -> Vec<String> {
+    terms
+        .iter()
+        .map(|s| {
+            s.split_once('=')
+                .map_or(s.as_str(), |v| v.0)
+                .trim()
+                .to_owned()
+        })
+        .filter(|s| !s.is_empty())
+        .collect()
+}
+
+fn mappings(terms: &[String]) -> Vec<(&str, &str)> {
+    let mut pairs: Vec<_> = terms
+        .iter()
+        .filter_map(|s| s.split_once('='))
+        .map(|(src, tgt)| (src.trim(), tgt.trim()))
+        .filter(|(src, tgt)| {
+            !src.is_empty() && !tgt.is_empty() && src.len() <= 192 && tgt.len() <= 192
+        })
+        .take(64)
+        .collect();
+    pairs.sort_by_key(|(src, _)| std::cmp::Reverse(src.len()));
+    pairs
+}
+
+fn corrected(text: &str, pairs: &[(&str, &str)]) -> String {
+    let mut rest = text;
+    let mut out = String::new();
+    while !rest.is_empty() {
+        if let Some((src, tgt)) = pairs.iter().find(|(src, _)| rest.starts_with(src)) {
+            out.push_str(tgt);
+            rest = &rest[src.len()..];
+        } else {
+            let c = rest.chars().next().unwrap();
+            out.push(c);
+            rest = &rest[c.len_utf8()..];
+        }
+    }
+    out
+}
+
+#[test]
+fn explicit_aliases_are_longest_first_and_never_recursive() {
+    let terms = vec![
+        "板取=Itadori".into(),
+        "板取裕二=Yuji Itadori".into(),
+        "Yuji=Y".into(),
+        "パンダ".into(),
+    ];
+    assert_eq!(hotwords(&terms), ["板取", "板取裕二", "Yuji", "パンダ"]);
+    assert_eq!(
+        corrected("板取裕二は板取", &mappings(&terms)),
+        "Yuji ItadoriはItadori"
+    );
+}
+
 pub struct Studio<'a> {
     pub model: &'a Path,
     pub device: &'a str,
@@ -207,7 +266,12 @@ impl Studio<'_> {
         let mut server = Server::start(self.model, self.device, cancel)?;
         let source = display_language(src, "en");
         let target = display_language(tgt, "en");
-        let lines: Vec<_> = segments.iter().map(|s| s.text.as_str()).collect();
+        let pairs = mappings(self.terms);
+        let prepared: Vec<_> = segments
+            .iter()
+            .map(|s| corrected(&s.text, &pairs))
+            .collect();
+        let lines: Vec<_> = prepared.iter().map(String::as_str).collect();
         let mut names = BTreeMap::new();
         let total = lines.len() * 2;
         // Discover only explicitly attested names, including later scenes.
@@ -250,13 +314,28 @@ impl Studio<'_> {
                 .collect();
             let data = json!({"before":&lines[start.saturating_sub(3)..start],"previous_translations":&output[start.saturating_sub(3)..start],"after":&lines[end..(end+3).min(lines.len())],"names":relevant,"terms":self.terms.iter().take(32).map(|s|s.chars().take(32).collect::<String>()).collect::<Vec<_>>(),"subtitles":cues});
             let reply = server.ask(&system, data, schema, cancel)?;
-            output.extend(validate(&reply, chunk.len())?);
+            let batch = validate(&reply, chunk.len())?;
+            for (index, (line, translated)) in chunk.iter().zip(&batch).enumerate() {
+                for (src, tgt) in &pairs {
+                    if segments[start + index].text.contains(src)
+                        && line.contains(tgt)
+                        && !translated.contains(tgt)
+                    {
+                        return Err(error(format!("missing required glossary term: {tgt}")));
+                    }
+                }
+                output.push(translated.clone());
+            }
             progress(lines.len() + end, total);
         }
         check(cancel)?;
         for (seg, mut translation) in segments.iter_mut().zip(output) {
             for (original, canonical) in &names {
-                if seg.text.contains(original) && !canonical.contains(original) {
+                if seg.text.contains(original)
+                    && !canonical.contains(original)
+                    && !original.is_ascii()
+                    && !pairs.iter().any(|(_, t)| t.contains(original))
+                {
                     translation = translation.replace(original, canonical);
                 }
             }
