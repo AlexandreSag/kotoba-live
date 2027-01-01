@@ -122,8 +122,9 @@ export function resolveOverlayCue(snapshot: LiveSnapshot): OverlayCue {
       partial: true,
     };
   }
-  const last = [...snapshot.segments].reverse().find((s) => s.text.trim().length > 0);
-  if (last) {
+  for (let i = snapshot.segments.length - 1; i >= 0; i--) {
+    const last = snapshot.segments[i];
+    if (!last.text.trim()) continue;
     return {
       original: last.text.trim(),
       translation: allowTranslation ? last.translation?.trim() || null : null,
@@ -160,4 +161,49 @@ export function needsTranslation(source: string | null | undefined, target: stri
   const s = source.includes("-") && source.startsWith("ja") ? "ja" : source.includes("-") && source.startsWith("zh") ? "zh" : source.toLowerCase();
   const t = target.includes("-") && target.startsWith("ja") ? "ja" : target.includes("-") && target.startsWith("zh") ? "zh" : target.toLowerCase();
   return s !== t;
+}
+
+interface OverlayFrame {
+  snapshot: LiveSnapshot;
+  cue: OverlayCue;
+  splitStart?: number;
+}
+
+function spoken(text: string) {
+  return text.normalize("NFKC").replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+/** TinyASR may freeze a prefix, clear the partial, then emit the same suffix.
+ * Keep the whole cue only while the new segments reconstruct what was on screen. */
+export function advanceOverlay(previous: OverlayFrame | null, snapshot: LiveSnapshot): OverlayFrame {
+  const cue = resolveOverlayCue(snapshot);
+  const next = { snapshot, cue };
+  if (!previous || !snapshot.sessionId || snapshot.sessionId !== previous.snapshot.sessionId ||
+      snapshot.targetLanguage !== previous.snapshot.targetLanguage ||
+      (!previous.cue.partial && previous.splitStart === undefined)) return next;
+
+  const old = previous.snapshot.segments;
+  const segments = snapshot.segments;
+  if (segments.length < old.length || (old.length && segments[old.length - 1].id !== old[old.length - 1].id)) return next;
+  const start = previous.splitStart ?? old.length;
+  if (start === segments.length) return next;
+  const full = spoken(previous.cue.original);
+  const parts = segments.slice(start);
+  const prefix = spoken(parts.map(s => s.text).join(""));
+  if (!prefix || !full.startsWith(prefix)) return next;
+  const rest = full.slice(prefix.length);
+  if (snapshot.partialText.trim() && (!rest || spoken(snapshot.partialText) !== rest)) return next;
+
+  const bilingual = snapshot.translated && snapshot.bilingual;
+  if (!rest && previous.splitStart === undefined) {
+    if (parts.length === 1 && bilingual && !cue.translation) cue.translation = previous.cue.translation;
+    if (parts.length === 1) return next;
+  }
+  const translations = parts.map(s => s.translation?.trim());
+  if (rest) translations.push(snapshot.partialTranslation?.trim());
+  const translation = previous.cue.translation || (translations.every(Boolean) ? translations.join(" ") : null);
+  return {
+    snapshot, splitStart: start,
+    cue: { ...previous.cue, partial: !!rest, translation: bilingual ? translation : null },
+  };
 }

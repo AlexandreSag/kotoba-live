@@ -4,7 +4,7 @@ import { GripHorizontal } from "lucide-react";
 import { SubtitleStage } from "./components/SubtitleStage";
 import { useApp } from "./state/AppContext";
 import { formatShortcut } from "./lib/format";
-import { resolveOverlayCue, sampleCue } from "./lib/subtitle";
+import { sampleCue } from "./lib/subtitle";
 
 /**
  * Transparent subtitle window. Renders the live cue (or a sample preview when no session is
@@ -12,7 +12,7 @@ import { resolveOverlayCue, sampleCue } from "./lib/subtitle";
  * unless click-through is enabled.
  */
 export function OverlayView() {
-  const { settings, live, fonts, overlay, t, locale } = useApp();
+  const { settings, live, overlayCue: cue, fonts, overlay, t, locale } = useApp();
   const style = settings.subtitleStyle;
   const [flash, setFlash] = useState(false);
   const prevClickThrough = useRef(overlay.clickThrough);
@@ -31,7 +31,6 @@ export function OverlayView() {
   }, [overlay.clickThrough]);
 
   const activeSession = live.status === "starting" || live.status === "detectingLanguage" || live.status === "listening" || live.status === "stopping";
-  const cue = useMemo(() => resolveOverlayCue(live), [live]);
   const preview = useMemo(() => {
     const key = settings.live.targetLanguage && settings.live.targetLanguage !== "none" ? settings.live.targetLanguage : settings.uiLanguage;
     return sampleCue(key, settings.uiLanguage);
@@ -66,7 +65,6 @@ export function OverlayView() {
         {activeSession ? (
           cue.active ? (
             <SubtitleStage
-              key={`${cue.original}|${cue.translation || ""}`}
               className="overlay-cue"
               style={style}
               fonts={fonts}

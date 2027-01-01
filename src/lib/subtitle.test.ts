@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildSubtitleCss, hexToRgba, needsTranslation, resolveOverlayCue, sampleCue } from "./subtitle";
+import { advanceOverlay, buildSubtitleCss, hexToRgba, needsTranslation, resolveOverlayCue, sampleCue } from "./subtitle";
 import type { FontChoice, LiveSnapshot, SubtitleStyle } from "./types";
 
 const FONTS: FontChoice[] = [
@@ -168,5 +168,30 @@ describe("sampleCue and needsTranslation", () => {
     expect(needsTranslation("en", "none")).toBe(false);
     expect(needsTranslation("en", "")).toBe(false);
     expect(needsTranslation("zh-Hant", "zh")).toBe(false);
+  });
+});
+
+describe("overlay prefix commits", () => {
+  const initial = advanceOverlay(null, snapshot({ partialText: "もっとめちゃくちゃにする。", partialTranslation: "Encore pire." }));
+  const segments = ["もっと", "めちゃくちゃに", "する。"].map((text, i) => ({
+    id: String(i), text, startMs: i * 500, endMs: i * 500 + 500, translation: null,
+  }));
+  const split = advanceOverlay(initial, snapshot({ segments: segments.slice(0, 1) }));
+
+  it("holds the complete bilingual line across clears, suffixes and late fragment translations", () => {
+    expect(split.cue).toEqual(initial.cue);
+    const suffix = advanceOverlay(split, snapshot({ segments: segments.slice(0, 1), partialText: "めちゃくちゃにする。" }));
+    expect(suffix.cue).toEqual(initial.cue);
+    const end = advanceOverlay(suffix, snapshot({ segments }));
+    expect(end.cue).toEqual({ ...initial.cue, partial: false });
+    expect(advanceOverlay(end, snapshot({ segments: segments.map(s => ({ ...s, translation: "fragment" })) })).cue).toEqual(end.cue);
+    expect(advanceOverlay(end, snapshot({ segments, partialText: "する。" })).cue.original).toBe("する。");
+  });
+
+  it("immediately accepts revisions, a new session or a replacement transcript", () => {
+    expect(advanceOverlay(split, snapshot({ ...split.snapshot, partialText: "助けて" })).cue.original).toBe("助けて");
+    expect(advanceOverlay(split, snapshot({ ...split.snapshot, sessionId: "new" })).cue.original).toBe("もっと");
+    expect(advanceOverlay(split, snapshot({ segments: [segments[1]] })).cue.original).toBe("めちゃくちゃに");
+    expect(advanceOverlay(split, snapshot({ ...split.snapshot, bilingual: false })).cue.translation).toBeNull();
   });
 });

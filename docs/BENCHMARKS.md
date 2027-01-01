@@ -4,6 +4,17 @@ The 0.4.0 tests use real models with the CLI and the desktop capture pipeline.
 See the reproduction steps below. The earlier short-clip tables use `kotoba bench`
 through `scripts/bench.sh`.
 
+## Overlay replay after 0.4.0
+
+Run `node scripts/replay_overlay.mjs /path/to/runs/*/trace/live.jsonl` after
+`npm ci`. Replaying the six 0.4.0 GPU traces below through both display rules
+reduced changes to a strict shorter prefix or suffix from 15 to 5 on A
+(JA 9 → 3, EN 2 → 2, FR 4 → 0). B had zero in all three modes under both rules.
+This counts normalized source changes, including possible legitimate corrections.
+It measures neither screen paint time nor translation accuracy. The reducer only
+holds a sentence when new finalized segments match its beginning. New speech
+replaces it immediately. Stored segments and engine timings stay unchanged.
+
 ## 0.4.0 evaluation · 2027-01-01
 
 Two complete audio tracks from [FN42T38Ok4k](https://www.youtube.com/watch?v=FN42T38Ok4k)

@@ -5,6 +5,7 @@ import {
   useEffect,
   useMemo,
   useRef,
+  useReducer,
   useState,
   type ReactNode,
 } from "react";
@@ -13,6 +14,7 @@ import { BrandMark } from "../components/BrandMark";
 import { api } from "../lib/api";
 import { describeError, normalizeError } from "../lib/errors";
 import { baseLanguage, uid } from "../lib/format";
+import { advanceOverlay, type OverlayCue } from "../lib/subtitle";
 import { translate } from "../i18n";
 import type {
   ApiError,
@@ -71,6 +73,7 @@ export interface AppContextValue {
   models: ModelStatus[];
   devices: DeviceLists;
   live: LiveSnapshot;
+  overlayCue: OverlayCue;
   overlay: OverlayState;
   historyStats: HistoryStats;
   route: Route;
@@ -165,7 +168,8 @@ export function AppProvider({ children, overlayMode = false }: { children: React
   const [fonts, setFonts] = useState<FontChoice[]>([]);
   const [models, setModelsState] = useState<ModelStatus[]>([]);
   const [devices, setDevices] = useState<DeviceLists>(EMPTY_DEVICES);
-  const [live, setLive] = useState<LiveSnapshot | null>(null);
+  const [frame, setLive] = useReducer(advanceOverlay, null);
+  const live = frame?.snapshot;
   const [overlay, setOverlay] = useState<OverlayState>({ visible: false, clickThrough: false });
   const [historyStats, setHistoryStats] = useState<HistoryStats>(FALLBACK_STATS);
   const [route, setRoute] = useState<Route>("live");
@@ -688,7 +692,7 @@ export function AppProvider({ children, overlayMode = false }: { children: React
   );
 
   const value = useMemo<AppContextValue | null>(() => {
-    if (!settings || !live) return null;
+    if (!settings || !frame || !live) return null;
     return {
       ready,
       fatal,
@@ -700,6 +704,7 @@ export function AppProvider({ children, overlayMode = false }: { children: React
       models,
       devices,
       live,
+      overlayCue: frame.cue,
       overlay,
       historyStats,
       route,
@@ -744,6 +749,7 @@ export function AppProvider({ children, overlayMode = false }: { children: React
     models,
     devices,
     live,
+    frame,
     overlay,
     historyStats,
     route,
