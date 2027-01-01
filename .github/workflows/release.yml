@@ -11,6 +11,7 @@ on:
         default: all
         options:
           - all
+          - desktop
           - windows
           - linux
           - macos
@@ -37,7 +38,10 @@ jobs:
             { name: "macOS (Apple Silicon)", platform: "macos-14", args: "--bundles app,dmg", group: "macos" },
             { name: "macOS (Intel)", platform: "macos-13", args: "--bundles app,dmg", group: "macos" }
           ];
-          const include = platform === "all" ? all : all.filter((entry) => entry.group === platform);
+          const include = all.filter(({ group }) =>
+            platform === "all" || group === platform ||
+            (platform === "desktop" && ["windows", "linux"].includes(group))
+          );
           if (!include.length) {
             console.error(`Unknown platform: ${platform}`);
             process.exit(1);
@@ -131,3 +135,20 @@ jobs:
           includeUpdaterJson: true
           updaterJsonPreferNsis: true
           args: ${{ matrix.args }}
+
+      - name: Smoke test the Windows executable
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $env:KOTOBA_DATA_DIR = Join-Path $env:RUNNER_TEMP 'kotoba-smoke'
+          $app = Start-Process -FilePath 'target/release/kotoba-live.exe' -PassThru
+          try {
+            Start-Sleep -Seconds 10
+            $app.Refresh()
+            if ($app.HasExited -or $app.MainWindowHandle -eq 0) {
+              throw "The desktop app did not open a window"
+            }
+            Write-Output $app.MainWindowTitle
+          } finally {
+            if (!$app.HasExited) { Stop-Process -Id $app.Id }
+          }

@@ -1,6 +1,6 @@
-Kotoba Live 0.3.1 — what's new
+Kotoba Live 0.4.0 — what's new
 
-- Faster GPU translation during live sessions: CUDA and DirectML sessions now cap ONNX Runtime's CPU-side fallback threads at 4, leaving cores for live recognition. On the busiest reference video the partial-translation P95 fell from 2.5 s to 1.3 s, and across CPU and GPU every scenario now shows first subtitles under 1 s (source P95 0.72–0.99 s) and under 1.4 s (translation P95 0.90–1.42 s).
-- Faster hardware-accelerated burn-in with NVIDIA NVENC: the encoder now uses the p4 preset with hq tuning and constant-quality VBR (2.77 s instead of 3.76 s for a 30 s 1080p clip, 36% faster at the same output size, about 3.2× faster than libx264).
-- Live diagnostics now report first-display latency (ignoring already displayed text during model rollbacks) together with GPU utilisation, memory and power sampled through NVML, and the benchmark documentation includes the capture/queue/recognition breakdown and the NVENC measurements.
-- Everything from 0.3.0: real-time live subtitles (median 0.5–0.6 s for source and translation), Fast / Balanced / High quality translation profiles, preloaded and warmed-up translation models, obsolete partial translations discarded, direct PulseAudio/PipeWire system capture on Linux, character-level Japanese segmentation and sentence freezing, more accurate live translation (chrF 0.21 → 0.30–0.31 EN, 0.24–0.32 → 0.39 FR), readable long-file cues, the MIT LICENSE and verified model licences.
+- File imports now stream audio from FFmpeg. A 31-minute memory test used 36.5% less peak RSS. Subtitle cuts use recognized word times and preserve pauses.
+- Live settings accept names and expressions. Optional session memory learns recurring Japanese katakana terms. Audio capture and translation queues have limits, and stopping drains accepted audio.
+- Studio adds direct contextual translation from a local GGUF chat model. Choose a file in Import after installing llama-server. The optional faster-whisper engine requires a local CTranslate2 model and KOTOBA_WHISPER_PYTHON. See docs/MODELS.md for setup.
+- TinyASR and OPUS-MT remain the defaults. Studio is experimental. Review translations before exporting, especially names, negations and dialogue over loud music. A structurally complete translation can still change meaning.
