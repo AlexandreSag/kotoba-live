@@ -242,7 +242,7 @@ Kotoba Live publishes signed releases on the public GitHub repository
   issued for a different version) and installs it: passive NSIS installer on Windows,
   `.deb` or AppImage on Linux, `.app` archive on macOS — then restarts the app.
 
-Published releases: **v0.4.1** (stable overlay lines across split TinyASR commits, `kotoba retranslate` CLI and Studio review of copied neighbouring cues), **v0.4.0** (streamed imports, timed words, live vocabulary and optional local Studio engines), **v0.3.1** (GPU translation sessions cap CPU-fallback
+Published releases: **v0.4.2** (Qwen3-ASR engine via llama.cpp in Import and CLI, Hy-MT3 native Studio translation with cue-scoped glossary), **v0.4.1** (stable overlay lines across split TinyASR commits, `kotoba retranslate` CLI and Studio review of copied neighbouring cues), **v0.4.0** (streamed imports, timed words, live vocabulary and optional local Studio engines), **v0.3.1** (GPU translation sessions cap CPU-fallback
 threads for lower live latency, tuned NVENC p4/hq burn-in encoding, first-display
 latency metrics and GPU NVML sampling; see `RELEASE_NOTES.md`), **v0.3.0** (real-time live
 subtitles and translation with preloaded models, translation profiles, direct
