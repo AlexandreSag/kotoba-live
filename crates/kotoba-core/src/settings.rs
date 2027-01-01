@@ -293,6 +293,8 @@ pub fn font_choice(key: &str) -> FontChoice {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct LiveSettings {
+    pub hotwords: String,
+    pub learn_terms: bool,
     /// `microphone` or `system`.
     pub source: String,
     /// Input device name; `None` means the system default microphone.
@@ -315,6 +317,8 @@ pub struct LiveSettings {
 impl Default for LiveSettings {
     fn default() -> Self {
         Self {
+            hotwords: String::new(),
+            learn_terms: false,
             source: default_source(),
             input_device: None,
             language: default_language(),
@@ -333,6 +337,7 @@ impl LiveSettings {
         if !matches!(self.source.as_str(), "microphone" | "system") {
             self.source = "microphone".into();
         }
+        self.hotwords = self.hotwords.chars().take(2048).collect();
         self.auto_detect_seconds = self.auto_detect_seconds.clamp(2, 15);
         self.threads = self.threads.min(64);
         self.beam = self.beam.clamp(1, 5);

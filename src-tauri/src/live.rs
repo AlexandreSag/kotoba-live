@@ -178,6 +178,7 @@ impl TransCtx {
     fn close(&self) {
         let (lock, cv) = &*self.queue;
         let mut q = lock.lock().unwrap_or_else(|p| p.into_inner());
+        q.partial = None;
         q.closed = true;
         cv.notify_all();
     }
@@ -305,10 +306,10 @@ fn spawn_translator(
                                         snap.segments.iter_mut().find(|s| s.id == job.seg_id)
                                     {
                                         seg.translation = Some(text);
+                                        snap.pending_translations =
+                                            snap.pending_translations.saturating_sub(1);
                                         found = true;
                                     }
-                                    snap.pending_translations =
-                                        snap.pending_translations.saturating_sub(1);
                                 });
                                 if trace::enabled() {
                                     trace::event(
@@ -411,7 +412,9 @@ fn spawn_translator(
                             Ok(translated) => {
                                 let output = translated.clone();
                                 publish(&app, &state, |snap| {
-                                    snap.partial_translation = Some(translated);
+                                    if snap.partial_text.trim() == job.text {
+                                        snap.partial_translation = Some(translated);
+                                    }
                                 });
                                 if trace::enabled() {
                                     trace::event(
@@ -1253,6 +1256,11 @@ fn run_worker(
         }
     };
 
+    let mut glossary = kotoba_core::glossary::Glossary::new(&settings.live.hotwords);
+    if !glossary.terms().is_empty() {
+        session.set_context_phrases(&glossary.terms(), 0.0);
+    }
+    let learn = settings.live.learn_terms && src_base == "ja";
     let profile = TranslationProfile::parse(&settings.translation.profile);
     let trans_ctx: Option<TransCtx> = if do_translate {
         Some(TransCtx::new(
@@ -1311,12 +1319,12 @@ fn run_worker(
     const FEED_SLICE: usize = 640; // 40 ms at 16 kHz: one recognizer frame
     let initial_buffer = std::mem::take(&mut pending);
     let mut fatal: Option<String> = None;
-    let feed = |chunk: &[f32],
-                session: &mut tinyasr::Session<'_>,
-                ev: &mut EvState<'_>,
-                busy_ms: &mut u64,
-                wav: &mut Option<WavWriter>,
-                audio_samples: &mut usize| {
+    let mut feed = |chunk: &[f32],
+                    session: &mut tinyasr::Session<'_>,
+                    ev: &mut EvState<'_>,
+                    busy_ms: &mut u64,
+                    wav: &mut Option<WavWriter>,
+                    audio_samples: &mut usize| {
         let t = Instant::now();
         if trace::enabled() {
             trace::event(
@@ -1325,6 +1333,15 @@ fn run_worker(
             );
         }
         let events = session.push(chunk);
+        if learn {
+            for event in &events {
+                if let tinyasr::Event::Commit(words) = event {
+                    if glossary.observe(&kotoba_core::text::join_words(words)) {
+                        session.set_context_phrases(&glossary.terms(), 0.0);
+                    }
+                }
+            }
+        }
         let elapsed = t.elapsed().as_millis() as u64;
         *busy_ms += elapsed;
         if trace::enabled() {

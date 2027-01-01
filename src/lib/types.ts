@@ -42,6 +42,8 @@ export interface SubtitleStyle {
 }
 
 export interface LiveSettings {
+  hotwords?: string;
+  learnTerms?: boolean;
   source: "microphone" | "system";
   inputDevice: string | null;
   language: string;

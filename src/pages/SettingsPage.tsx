@@ -709,6 +709,17 @@ export function SettingsPage() {
                 />
               </div>
               <div style={{ marginTop: 12 }}>
+                <label className="field">
+                  <span className="field-label">{t("settings.live.hotwords")}</span>
+                  <input className="input" maxLength={2048} value={settings.live.hotwords ?? ""}
+                    onChange={(e) => {
+                      const hotwords = e.target.value;
+                      mutate((prev) => ({ ...prev, live: { ...prev.live, hotwords } }));
+                    }} />
+                </label>
+                <SwitchRow title={t("settings.live.learn")} hint={t("settings.live.learnHint")}
+                  checked={settings.live.learnTerms ?? false}
+                  onChange={(learnTerms) => mutate((prev) => ({ ...prev, live: { ...prev.live, learnTerms } }))} />
                 <SwitchRow
                   title={t("settings.live.partialTranslation")}
                   hint={t("settings.live.partialTranslationHint")}

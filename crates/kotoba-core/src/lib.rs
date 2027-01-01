@@ -44,3 +44,4 @@ pub fn japanese_script_code(script: &str) -> &'static str {
         _ => "ja",
     }
 }
+pub mod glossary;
