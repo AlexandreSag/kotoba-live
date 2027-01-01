@@ -52,7 +52,10 @@ React/TypeScript interface.
 | `asr.rs` | TinyASR runtime wrapping, streaming sessions, language identification (tinylid) |
 | `glossary.rs` | Bounded live vocabulary, session-only learned terms |
 | `whisper.rs`, `whisper.py` | Local CTranslate2 subprocess, PCM windows, word timing and cancellation |
-| `studio.rs` | Local llama.cpp lifecycle, contextual translation, glossary and response validation |
+| `gguf.rs` | Minimal GGUF header metadata reader for model-family detection |
+| `llama.rs` | Shared private llama-server lifecycle, GGUF validation, cancellation and JSON POSTs |
+| `qwen_asr.rs` | Qwen3-ASR through llama-server (`--mmproj`, base64 WAV `input_audio`), chunking and reply parsing |
+| `studio.rs` | Studio translation: generic JSON-schema pipeline and native Hy-MT3 single-cue adapter |
 | `translate.rs` | ONNX Runtime translation (Marian / M2M100), KV-cache decoding, tokenizer patching, cache |
 | `audio.rs` | FFmpeg discovery (env / sidecar / `PATH`), probing, PCM decoding, subtitle burn-in |
 | `resampler.rs`, `wav.rs` | Streaming windowed-sinc resampler (to 16 kHz mono) and WAV writer |
@@ -172,7 +175,8 @@ EvState: sentence freeze + cue segmentation (profile-scaled line length) +
 
 ```
 probe (ffprobe) → decode to 16 kHz mono (ffmpeg, cancellable) → language mode
-  → pcm_blocks → transcribe_blocks (TinyASR) or isolated faster-whisper worker
+  → pcm_blocks → transcribe_blocks (TinyASR), isolated faster-whisper worker
+    or Qwen3-ASR via llama-server (--mmproj, base64 WAV input_audio)
   → readable cue segmentation (long phrases split to subtitle line length)
   → chunked translation (profile-scaled chunk size) → history.save
   → job://progress events → editor
@@ -183,21 +187,33 @@ Progress phases: `probing`, `decodingAudio`, `detectingLanguage | loadingModel`,
 atomic flag; ffmpeg and the ASR loop check it cooperatively. Long files are processed as
 a stream of 0.25 s blocks. TinyASR buffers up to 30 seconds for automatic language
 detection. File cues are built from the recognized words and their timestamps.
-The alternative worker holds at most about a minute of PCM per request. Word and
-cue lists remain proportional to transcript length.
+The alternative Whisper worker holds at most about a minute of PCM per request.
+Qwen3-ASR uses the same persistent private llama-server component as Studio with
+`--mmproj`, `-c 8192` and `-fa on`. It sends at most 30 s of 16 kHz mono PCM per
+request as a base64 WAV, cutting long audio in the last ten seconds of a full window
+at the quietest interval. Returned text is split into subtitle cues with times
+distributed across the window (Qwen3-ForcedAligner is not integrated). Automatic
+language uses an explicit reply language tag when present, otherwise tinylid when the
+engine packs are installed, otherwise a script heuristic. Silence below a peak
+threshold is skipped and a final empty transcript returns `no_speech`. Word and cue
+lists remain proportional to transcript length.
 
-Studio runs one local llama-server per import. The first pass collects candidate
-names in groups of 16 source cues. The second uses batches of six with three cues
-on either side, previous translations and the glossary. Exact user corrections
-apply to a working copy. Original text, word metadata and times survive translation.
-The worker validates each group and applies the full result only after all groups
-succeed. A final review pass re-translates only cues whose draft copies a
-neighbouring translation (beyond a short-clause threshold and excluding repeated
-source lines); replacements must keep required terms and pass the same borrowed-clause
-check. A scope guard terminates the child on exit or cancellation. The CLI
-`kotoba retranslate` runs the same translation step on an existing JSON transcript
-without decoding audio, recognizing speech or writing history, which allows comparing
-OPUS-MT and Studio on identical cues.
+Studio runs one local llama-server per import. Model family comes from GGUF metadata
+(`general.basename` / `general.name`, with filename fallback). Generic chat models
+keep the JSON-schema pipeline: the first pass collects candidate names in groups of
+16 source cues, then batches of six use three cues on either side, previous
+translations and the glossary. Exact user corrections apply to a working copy.
+Original text, word metadata and times survive translation. The worker validates each
+group and applies the full result only after all groups succeed. A final review pass
+re-translates only cues whose draft copies a neighbouring translation (beyond a
+short-clause threshold and excluding repeated source lines); replacements must keep
+required terms and pass the same borrowed-clause check. Hy-MT3 files use one native
+single-cue prompt per request with no JSON schema and no previous machine-translated
+context; only glossary mappings whose source term appears in that cue are injected,
+and required target spellings are verified. A scope guard terminates the child on
+exit or cancellation. The CLI `kotoba retranslate` runs the same translation step on
+an existing JSON transcript without decoding audio, recognizing speech or writing
+history, which allows comparing OPUS-MT and Studio on identical cues.
 
 ### Subtitle burn-in
 
@@ -371,9 +387,10 @@ In-app updates use `tauri-plugin-updater` against the public GitHub release feed
 
 ## Testing and benchmarks
 
-- `cargo test -p kotoba-core -p kotoba-cli` — 78 unit tests covering settings, text
+- `cargo test -p kotoba-core -p kotoba-cli` — 91 unit tests covering settings, text
   segmentation, formats, resampler, WAV, model manifest/download, history, ASR/translation
-  helpers, Studio prompt/alias/review helpers, `retranslate` argument validation,
+  helpers, Studio prompt/alias/review helpers, GGUF metadata, Qwen3-ASR WAV/base64/reply
+  parsing and chunk cuts, `retranslate` and Qwen CLI argument validation,
   hardware-encoder argument selection, GPU device resolution and error codes.
 - `npm test` — Vitest suites for formatting, subtitle style computation, error mapping,
   route planning and dictionary completeness.

@@ -76,11 +76,28 @@ export function ImportPage() {
   const [target, setTarget] = useState(settings.live.targetLanguage || "none");
   const [bilingual, setBilingual] = useState(settings.live.bilingual);
   const [quality, setQuality] = useState<"fast" | "balanced" | "accurate" | "studio">("balanced");
+  const [asrEngine, setAsrEngine] = useState<"tiny" | "whisper" | "qwen">("tiny");
   const [whisper, setWhisper] = useState("");
+  const [qwen, setQwen] = useState(() => localStorage.getItem("kotoba.qwen.gguf") ?? "");
   const selectWhisper = async () => {
     try {
       const dir = await openDialog({ multiple: false, directory: true });
-      if (typeof dir === "string") setWhisper(dir);
+      if (typeof dir === "string") {
+        setWhisper(dir);
+        setAsrEngine("whisper");
+      }
+    } catch (err) {
+      toast("error", String(err));
+    }
+  };
+  const selectQwen = async () => {
+    try {
+      const file = await openDialog({ multiple: false, filters: [{ name: "GGUF", extensions: ["gguf"] }] });
+      if (typeof file === "string") {
+        setQwen(file);
+        setAsrEngine("qwen");
+        localStorage.setItem("kotoba.qwen.gguf", file);
+      }
     } catch (err) {
       toast("error", String(err));
     }
@@ -263,16 +280,16 @@ export function ImportPage() {
 
   const effectiveLanguage = language === "auto" ? "auto" : effectiveAsrLanguage(language, script);
   const isAuto = language === "auto";
-  const showScript = !whisper && !isAuto && baseLanguage(language) === "ja";
+  const showScript = asrEngine === "tiny" && !isAuto && baseLanguage(language) === "ja";
 
   const requiredPacks = useMemo(() => {
     const packs: string[] = [];
-    if (!whisper) packs.push(...requiredAsrPacks(effectiveLanguage, packList));
+    if (asrEngine === "tiny") packs.push(...requiredAsrPacks(effectiveLanguage, packList));
     if (!isAuto && target !== "none" && !useStudio) {
       packs.push(...requiredTranslationPacks(baseLanguage(effectiveLanguage), baseLanguage(target), packList));
     }
     return Array.from(new Set(packs));
-  }, [effectiveLanguage, isAuto, target, packList, useStudio, whisper]);
+  }, [effectiveLanguage, isAuto, target, packList, useStudio, asrEngine]);
 
   const installedIds = useMemo(() => new Set(models.filter((m) => m.installed).map((m) => m.pack.id)), [models]);
   const missingRequired = requiredPacks.filter((id) => !installedIds.has(id));
@@ -308,14 +325,15 @@ export function ImportPage() {
       const transcript = await api.transcribeFile({
         jobId,
         path,
-        language: language === "auto" ? "auto" : effectiveLanguage,
+        language: language === "auto" ? "auto" : asrEngine === "qwen" ? baseLanguage(language) : effectiveLanguage,
         targetLanguage: target,
         bilingual,
         beam,
         threads: settings.live.threads || undefined,
         title: title.trim() || null,
         contextPhrases: phrases,
-        whisperModel: whisper || undefined,
+        whisperModel: asrEngine === "whisper" && whisper ? whisper : undefined,
+        qwenModel: asrEngine === "qwen" && qwen ? qwen : undefined,
         studioModel: useStudio ? gguf : undefined,
         saveHistory: true,
       });
@@ -574,17 +592,23 @@ export function ImportPage() {
                   <div className="field">
                     <span className="field-label">ASR</span>
                     <div className="choice-cards">
-                      <button type="button" className={`choice-card${!whisper ? " is-active" : ""}`}
-                        onClick={() => setWhisper("")} disabled={running}>
-                        <span className="choice-title">TinyASR {!whisper && <Check size={13} />}</span>
+                      <button type="button" className={`choice-card${asrEngine === "tiny" ? " is-active" : ""}`}
+                        onClick={() => setAsrEngine("tiny")} disabled={running}>
+                        <span className="choice-title">TinyASR {asrEngine === "tiny" && <Check size={13} />}</span>
                       </button>
-                      <button type="button" title={whisper} className={`choice-card${whisper ? " is-active" : ""}`}
+                      <button type="button" title={whisper} className={`choice-card${asrEngine === "whisper" ? " is-active" : ""}`}
                         onClick={() => void selectWhisper()} disabled={running}>
-                        <span className="choice-title">faster-whisper {whisper ? <Check size={13} /> : <FolderOpen size={13} />}</span>
+                        <span className="choice-title">faster-whisper {asrEngine === "whisper" ? <Check size={13} /> : <FolderOpen size={13} />}</span>
                         <span className="choice-hint">{whisper ? fileName(whisper) : t("import.whisper.select")}</span>
                       </button>
+                      <button type="button" title={qwen} className={`choice-card${asrEngine === "qwen" ? " is-active" : ""}`}
+                        onClick={() => void selectQwen()} disabled={running}>
+                        <span className="choice-title">Qwen3-ASR {asrEngine === "qwen" ? <Check size={13} /> : <FolderOpen size={13} />}</span>
+                        <span className="choice-hint">{qwen ? fileName(qwen) : t("import.qwen.select")}</span>
+                      </button>
                     </div>
-                    {whisper && <span className="field-hint">{t("import.whisper.requirements")}</span>}
+                    {asrEngine === "whisper" && <span className="field-hint">{t("import.whisper.requirements")}</span>}
+                    {asrEngine === "qwen" && <span className="field-hint">{t("import.qwen.requirements")}</span>}
                   </div>
 
                   <div className="field">
@@ -748,7 +772,7 @@ export function ImportPage() {
                     <button
                       type="button"
                       className="btn btn-primary btn-lg btn-block"
-                      disabled={(useStudio && !gguf) || missingRequired.length > 0 || probing || !media || !info.ffmpeg}
+                      disabled={(useStudio && !gguf) || (asrEngine === "qwen" && !qwen) || missingRequired.length > 0 || probing || !media || !info.ffmpeg}
                       onClick={() => void startJob()}
                     >
                       <Sparkles size={17} />

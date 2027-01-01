@@ -394,6 +394,8 @@ export interface TranscribeFileRequest {
   contextPhrases?: string[];
   studioModel?: string;
   whisperModel?: string;
+  qwenModel?: string;
+  qwenMmproj?: string;
   saveHistory?: boolean;
 }
 

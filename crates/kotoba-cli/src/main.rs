@@ -99,6 +99,8 @@ TRANSCRIBE OPTIONS:
     --out <path>             Output file (default: <media>.<ext> in current directory)
     --title <text>           Transcript title
     --whisper <absolute-dir> Use a local faster-whisper model instead of TinyASR
+    --qwen <absolute.gguf>   Use a local Qwen3-ASR GGUF via llama-server
+    --mmproj <absolute.gguf> Explicit matching mmproj GGUF for --qwen (auto-detected beside model)
     --studio <absolute.gguf> Direct contextual translation via local llama-server
     --device <auto|cpu|gpu>  Studio device (default: auto)
     --context <phrase>       Context/hotword phrase (repeatable)
@@ -338,6 +340,7 @@ fn cmd_detect(ctx: &Ctx, args: &[String]) -> Result<()> {
     Ok(())
 }
 
+#[derive(Debug)]
 struct TranscribeArgs {
     input: String,
     language: String,
@@ -350,6 +353,8 @@ struct TranscribeArgs {
     title: Option<String>,
     context: Vec<String>,
     whisper: Option<String>,
+    qwen: Option<String>,
+    mmproj: Option<String>,
     studio: Option<String>,
     device: String,
     no_history: bool,
@@ -368,6 +373,8 @@ fn parse_transcribe_args(args: &[String]) -> Result<TranscribeArgs> {
     let mut title = None;
     let mut context = Vec::new();
     let mut whisper = None;
+    let mut qwen = None;
+    let mut mmproj = None;
     let mut studio = None;
     let mut device = String::from("auto");
     let mut no_history = false;
@@ -404,6 +411,8 @@ fn parse_transcribe_args(args: &[String]) -> Result<TranscribeArgs> {
             "--out" | "-o" => out = Some(arg_value(args, &mut i)?),
             "--title" => title = Some(arg_value(args, &mut i)?),
             "--whisper" => whisper = Some(arg_value(args, &mut i)?),
+            "--qwen" => qwen = Some(arg_value(args, &mut i)?),
+            "--mmproj" => mmproj = Some(arg_value(args, &mut i)?),
             "--studio" => studio = Some(arg_value(args, &mut i)?),
             "--device" => device = arg_value(args, &mut i)?,
             "--context" => context.push(arg_value(args, &mut i)?),
@@ -428,6 +437,14 @@ fn parse_transcribe_args(args: &[String]) -> Result<TranscribeArgs> {
     let input = input.ok_or_else(|| {
         KotobaError::InvalidInput("usage: kotoba transcribe <media-file> [options]".into())
     })?;
+    if qwen.is_some() && whisper.is_some() {
+        return Err(KotobaError::InvalidInput(
+            "--qwen and --whisper cannot be combined".into(),
+        ));
+    }
+    if mmproj.is_some() && qwen.is_none() {
+        return Err(KotobaError::InvalidInput("--mmproj requires --qwen".into()));
+    }
     Ok(TranscribeArgs {
         input,
         language,
@@ -441,6 +458,8 @@ fn parse_transcribe_args(args: &[String]) -> Result<TranscribeArgs> {
         context,
         studio,
         whisper,
+        qwen,
+        mmproj,
         device,
         no_history,
         quiet,
@@ -570,6 +589,18 @@ fn transcribe_pipeline(ctx: &Ctx, a: &TranscribeArgs) -> Result<Transcript> {
         kotoba_core::whisper::transcribe(
             Path::new(model),
             &a.device,
+            blocks,
+            media.duration_ms,
+            &options,
+            &cancel,
+            &mut report,
+        )?
+    } else if let Some(model) = &a.qwen {
+        kotoba_core::qwen_asr::transcribe(
+            Path::new(model),
+            a.mmproj.as_deref().map(Path::new),
+            &a.device,
+            &ctx.store,
             blocks,
             media.duration_ms,
             &options,
@@ -1093,5 +1124,32 @@ mod tests {
         }
         let err = validate_retranslate_target("ja-Hira", "ja").unwrap_err();
         assert!(err.to_string().contains("matches the transcript language"));
+    }
+    #[test]
+    fn transcribe_parses_qwen_options_and_validates_conflicts() {
+        let a = parse_transcribe_args(&args(&[
+            "clip.wav",
+            "--language",
+            "ja",
+            "--qwen",
+            "/models/Qwen3-ASR-1.7B-Q8_0.gguf",
+            "--mmproj",
+            "/models/mmproj-Qwen3-ASR-1.7B-Q8_0.gguf",
+            "--device",
+            "gpu",
+        ]))
+        .unwrap();
+        assert_eq!(a.qwen.as_deref(), Some("/models/Qwen3-ASR-1.7B-Q8_0.gguf"));
+        assert_eq!(
+            a.mmproj.as_deref(),
+            Some("/models/mmproj-Qwen3-ASR-1.7B-Q8_0.gguf")
+        );
+        assert_eq!(a.device, "gpu");
+        let err = parse_transcribe_args(&args(&["clip.wav", "--mmproj", "/m.gguf"])).unwrap_err();
+        assert!(err.to_string().contains("--mmproj requires --qwen"));
+        let err =
+            parse_transcribe_args(&args(&["clip.wav", "--qwen", "/q.gguf", "--whisper", "/w"]))
+                .unwrap_err();
+        assert!(err.to_string().contains("cannot be combined"));
     }
 }

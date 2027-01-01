@@ -207,9 +207,13 @@ session memory boosts repeated katakana terms after two separate commits. It nev
 writes learned terms to disk. A hint can still be ignored by the recognizer.
 
 Import streams audio in bounded blocks. Standard profiles use TinyASR and OPUS-MT.
-For difficult dialogue, try **faster-whisper** and select a local model directory.
-For direct contextual translation, choose **Studio**, a target language and a GGUF
-chat model. These optional engines require [local setup](docs/MODELS.md#optional-studio-engines-04).
+For difficult dialogue, try **faster-whisper** with a local model directory or
+**Qwen3-ASR** with a local model GGUF and its matching `mmproj` beside it, both through
+llama-server. For direct contextual translation, choose **Studio**, a target language
+and a GGUF chat model. Hy-MT3 files automatically use their native single-cue prompt
+and glossary; other chat models keep the JSON contextual pipeline. These optional
+engines require [local setup](docs/MODELS.md#optional-studio-engines-04). Qwen3-ASR
+estimates cue timestamps over 30-second audio windows (no word-level aligner yet).
 Studio checks names across the file and uses nearby dialogue. It also reviews cues
 whose translation copies a neighbouring cue and re-translates only those suspicious
 lines. Review the result against the original before export. See the
@@ -331,6 +335,9 @@ kotoba models install engine-vad asr-fr-de tr-fr-en
 kotoba detect interview.wav                  # spoken-language identification
 kotoba transcribe video.mp4 --language auto --to en --bilingual \
   --format srt --out video.en.srt --context "Kotoba Live, TinyASR"
+kotoba transcribe film.mkv --language ja --to fr --device gpu \
+  --qwen /models/qwen3-asr/Qwen3-ASR-1.7B-Q8_0.gguf \
+  --studio /models/Hy-MT3-7B-Q4_K_M.gguf --format json --out film.json
 kotoba translate "Bonjour le monde" --from fr --to en
 kotoba burn video.mp4 transcript.json video.subtitled.mp4 --mode bilingual
 kotoba bench clip1.mp3 clip2.mp3 --language auto --to en --repeat 3
@@ -347,8 +354,11 @@ name/term mappings) apply only with `--studio`. `--quiet` hides progress on stde
 
 `transcribe` accepts `--format srt|vtt|txt|json`, `--out` (JSON prints to stdout when no
 `--out` is given), `--beam 1..5`, `--threads`, `--title`, repeatable `--context`,
-`--no-history` and `--quiet`. FFmpeg is discovered from `KOTOBA_FFMPEG` / `KOTOBA_FFPROBE`,
-the bundled sidecars, or `PATH`.
+`--no-history` and `--quiet`. Optional engines are selected with `--whisper <dir>`,
+`--qwen <model.gguf>` (plus optional `--mmproj <mmproj.gguf>`) and `--studio <model.gguf>`;
+`--device auto|cpu|gpu` applies to those llama.cpp/Whisper engines. Qwen3-ASR finds the
+matching `mmproj*.gguf` next to its model. FFmpeg is discovered from `KOTOBA_FFMPEG` /
+`KOTOBA_FFPROBE`, the bundled sidecars, or `PATH`.
 
 ## Building from source
 

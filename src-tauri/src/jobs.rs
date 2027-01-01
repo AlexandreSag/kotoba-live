@@ -44,6 +44,10 @@ pub struct TranscribeFileRequest {
     pub studio_model: Option<String>,
     #[serde(default)]
     pub whisper_model: Option<String>,
+    #[serde(default)]
+    pub qwen_model: Option<String>,
+    #[serde(default)]
+    pub qwen_mmproj: Option<String>,
     #[serde(default = "default_true")]
     pub save_history: bool,
 }
@@ -136,11 +140,14 @@ fn run_file_job_inner(
         Some(media.file_name.clone()),
     );
     let blocks = ff.pcm_blocks(path).map_err(ApiError::from)?;
-    // Resolve the language mode, applying the Japanese script preference to plain `ja`.
+    // Resolve the language mode, applying the Japanese script preference to plain
+    // `ja` for TinyASR only. Qwen3-ASR always returns standard orthography.
     let mut mode = LanguageMode::parse(&request.language);
     if let LanguageMode::Fixed(code) = &mode {
         let normalized = asr_code(code);
-        if base_language(&normalized) == "ja" && !normalized.contains('-') {
+        if request.qwen_model.is_some() {
+            mode = LanguageMode::Fixed(base_language(&normalized));
+        } else if base_language(&normalized) == "ja" && !normalized.contains('-') {
             mode = LanguageMode::Fixed(
                 state
                     .settings()
@@ -200,6 +207,18 @@ fn run_file_job_inner(
         kotoba_core::whisper::transcribe(
             Path::new(model),
             &state.settings().translation.device,
+            blocks,
+            media.duration_ms,
+            &options,
+            cancel.as_ref(),
+            &mut report,
+        )
+    } else if let Some(model) = &request.qwen_model {
+        kotoba_core::qwen_asr::transcribe(
+            Path::new(model),
+            request.qwen_mmproj.as_deref().map(Path::new),
+            &state.settings().translation.device,
+            &state.inner.store,
             blocks,
             media.duration_ms,
             &options,

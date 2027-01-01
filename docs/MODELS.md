@@ -168,6 +168,9 @@ ASR bruitées, il n'est pas embarqué ; le pivot `tr-ja-en` + `tr-en-fr` reste u
 ## Attribution
 
 - **TinyASR** and its model packs — © dkaraush, Apache-2.0.
+- **Qwen3-ASR** and its GGUF conversions — © Alibaba Qwen / ggml-org, Apache-2.0.
+- **Hy-MT3** — © Tencent Hunyuan, Apache-2.0.
+- **llama.cpp** — © ggml-org, MIT.
 - **Silero VAD** — © Silero Team, MIT.
 - **OPUS-MT** models — © Helsinki-NLP, Apache-2.0; ONNX conversions by `onnx-community`
   (CC-BY-4.0) and `Xenova`.
@@ -192,6 +195,12 @@ hashes and licence before opening a file. No model is included in the installers
 2. Download a chat GGUF, for example [Qwen3 4B](https://huggingface.co/Qwen/Qwen3-4B-GGUF)
    or [Qwen3 8B](https://huggingface.co/Qwen/Qwen3-8B-GGUF), both Apache-2.0. The
    Q4_K_M files occupy about 2.4 and 4.7 GiB. Allow additional memory for inference.
+   For the native Hy-MT3 adapter, download an official
+   [Hy-MT3 7B GGUF](https://huggingface.co/tencent/Hy-MT3-7B-GGUF) or
+   [Hy-MT3 1.8B GGUF](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) (Apache-2.0;
+   Q4_K_M files are about 5.2 GB and 1.35 GB). Hy-MT3-7B was the best Apache-2.0
+   balance in the measured FR/EN tests; 1.8B is much faster but can swap character
+   names under a glossary.
 3. Choose a translation language, **Studio** and the GGUF file on Import.
    Settings → Translation selects CPU, GPU or automatic fitting. GPU offload depends
    on the llama.cpp build. On a small GPU start with 4B and Auto. The path is
@@ -211,7 +220,47 @@ lines; a replacement is kept only if it still contains the required terms and do
 not copy another neighbour. Semantic omissions, inventions and inconsistent names
 are still possible. Review the output. Studio does not identify speakers by voice.
 
+For **Hy-MT3** GGUFs, detected from GGUF metadata (`general.basename` / `general.name`)
+or the filename, Studio uses the model's native single-cue prompt instead of the JSON
+schema pipeline. A glossary mapping is injected only when its source term appears in
+that cue, and a missing required target spelling fails the cue. Previous machine
+translations are not sent as context, because they made terminology and register
+unstable in the measured tests. Generic chat models such as Qwen3 keep the batched
+pipeline with names, nearby cues and the review pass.
+
 ### Alternative speech recognition
+
+#### Qwen3-ASR (llama.cpp)
+
+1. Use the same llama.cpp b13880 (or newer) installation as Studio; it must include
+   multimodal `--mmproj` support and the server `input_audio` endpoint. Put
+   `llama-server` on PATH or set KOTOBA_LLAMA_SERVER.
+2. Download an official GGUF pair from
+   [ggml-org/Qwen3-ASR-1.7B-GGUF](https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF)
+   or [ggml-org/Qwen3-ASR-0.6B-GGUF](https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF)
+   (Apache-2.0). The 1.7B pair is `Qwen3-ASR-1.7B-Q8_0.gguf` plus
+   `mmproj-Qwen3-ASR-1.7B-Q8_0.gguf` (about 2.2 GB + 0.36 GB); the 0.6B pair is
+   `Qwen3-ASR-0.6B-Q8_0.gguf` plus `mmproj-Qwen3-ASR-0.6B-Q8_0.gguf` (about 0.8 GB +
+   0.21 GB). Put both files in the same folder.
+3. In Import choose **Qwen3-ASR** and select the model `.gguf`; the matching
+   `mmproj*.gguf` beside it is found automatically. On the CLI use
+   `--qwen /abs/model.gguf` (optional `--mmproj /abs/mmproj.gguf` when the folder
+   contains several mmproj files). Settings → Translation (or `--device`) selects
+   CPU, GPU or automatic fitting.
+4. Each import starts a private authenticated llama-server bound to 127.0.0.1 with
+   `--mmproj`, `-c 8192`, `-fa on` and one slot. Audio is sent in windows of at most
+   30 s, cut near the quietest interval of the last ten seconds, as base64 16-bit WAV.
+   Cue times are distributed across each window; word-level timestamps and the
+   separate Qwen3-ForcedAligner are not included. Output text is split into readable
+   cues, and silence or an empty result reports `no_speech`. Automatic language uses
+   an explicit reply language tag when present, tinylid when the engine packs are
+   installed, otherwise a script heuristic. Qwen3-ASR needs a GPU build of llama.cpp
+   (CUDA/Vulkan) for useful speed; CPU also works but is slower. On a Japanese
+   reference clip the 1.7B model matched Whisper large-v3 CER about 20× faster on
+   GPU; proper names still need a glossary in Studio. Keyword/context entries from
+   Import are not sent to Qwen3-ASR in this version.
+
+#### faster-whisper (Python)
 
 Use a dedicated Python environment with faster-whisper installed (tested with
 Python 3.12 and faster-whisper 1.2.1). Set KOTOBA_WHISPER_PYTHON to the absolute
@@ -233,6 +282,10 @@ export KOTOBA_WHISPER_PYTHON=/opt/whisper/bin/python
 kotoba transcribe film.mkv --language ja --to fr --device cpu \
   --whisper /models/faster-whisper-large-v3 --studio /models/Qwen3-4B-Q4_K_M.gguf \
   --format json --out film.json
+
+kotoba transcribe film.mkv --language ja --to fr --device gpu \
+  --qwen /models/qwen3-asr/Qwen3-ASR-1.7B-Q8_0.gguf \
+  --studio /models/Hy-MT3-7B-Q4_K_M.gguf --format json --out film-hy.json
 ```
 
 Omit either engine flag to use the standard engine for that step.
@@ -260,3 +313,15 @@ extension only. It cannot certify arbitrary models.
 | --- | --- | --- |
 | [Qwen3 4B](https://huggingface.co/Qwen/Qwen3-4B-GGUF/tree/bc640142c66e1fdd12af0bd68f40445458f3869b) | Q4_K_M | `7485fe6f11af29433bc51cab58009521f205840f5b4ae3a32fa7f92e8534fdf5` |
 | [Qwen3 8B](https://huggingface.co/Qwen/Qwen3-8B-GGUF/tree/7c41481f57cb95916b40956ab2f0b139b296d974) | Q4_K_M | `d98cdcbd03e17ce47681435b5150e34c1417f50b5c0019dd560e4882c5745785` |
+
+Additional GGUF files tested for the Qwen3-ASR and Hy-MT3 adapters (SHA-256 of the
+downloaded files, Hugging Face main on 2027-01-01):
+
+| File | Source repository | Quantization | SHA-256 |
+| --- | --- | --- | --- |
+| `Qwen3-ASR-1.7B-Q8_0.gguf` | [ggml-org/Qwen3-ASR-1.7B-GGUF](https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF) | Q8_0 | `cd5f5ce9d7c9c03ff47d54d7f2726e63a39e61e3001640c5d08b6e4d3aed1e6d` |
+| `mmproj-Qwen3-ASR-1.7B-Q8_0.gguf` | [ggml-org/Qwen3-ASR-1.7B-GGUF](https://huggingface.co/ggml-org/Qwen3-ASR-1.7B-GGUF) | Q8_0 | `24eaf9a96fa94fe36ed0c1de68d44cccdb3f2229ee614e5b1b5bab951bc37883` |
+| `Qwen3-ASR-0.6B-Q8_0.gguf` | [ggml-org/Qwen3-ASR-0.6B-GGUF](https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF) | Q8_0 | `05c9e10cecb37f6fc0cac0e786195dba82f12c15021f0b8a09473dbf3b6f090d` |
+| `mmproj-Qwen3-ASR-0.6B-Q8_0.gguf` | [ggml-org/Qwen3-ASR-0.6B-GGUF](https://huggingface.co/ggml-org/Qwen3-ASR-0.6B-GGUF) | Q8_0 | `3b5e371a03e7d14bc1b5a66f38ff3c5eec3a99b3f96deb72b3814da9adafb16d` |
+| `Hy-MT3-7B-Q4_K_M.gguf` | [tencent/Hy-MT3-7B-GGUF](https://huggingface.co/tencent/Hy-MT3-7B-GGUF) | Q4_K_M | `e08a5098918c6615e1a84fbe714637237bfdc832e17761bdde4bb65878eb17c9` |
+| `Hy-MT3-1.8B-Q4_K_M.gguf` | [tencent/Hy-MT3-1.8B-GGUF](https://huggingface.co/tencent/Hy-MT3-1.8B-GGUF) | Q4_K_M | `bae6e591103654ff43ef0de7d1492f6e6df1f955505f6bb2cc52e86fc399a942` |

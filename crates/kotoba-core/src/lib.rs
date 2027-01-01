@@ -44,6 +44,9 @@ pub fn japanese_script_code(script: &str) -> &'static str {
         _ => "ja",
     }
 }
+pub mod gguf;
 pub mod glossary;
+pub mod llama;
+pub mod qwen_asr;
 pub mod studio;
 pub mod whisper;
