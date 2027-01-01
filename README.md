@@ -210,8 +210,10 @@ Import streams audio in bounded blocks. Standard profiles use TinyASR and OPUS-M
 For difficult dialogue, try **faster-whisper** and select a local model directory.
 For direct contextual translation, choose **Studio**, a target language and a GGUF
 chat model. These optional engines require [local setup](docs/MODELS.md#optional-studio-engines-04).
-Studio checks names across the file and uses nearby dialogue. Review the result
-against the original before export. See the [measured comparison](docs/BENCHMARKS.md).
+Studio checks names across the file and uses nearby dialogue. It also reviews cues
+whose translation copies a neighbouring cue and re-translates only those suspicious
+lines. Review the result against the original before export. See the
+[measured comparison](docs/BENCHMARKS.md).
 
 ### Data directory
 
@@ -333,6 +335,15 @@ kotoba translate "Bonjour le monde" --from fr --to en
 kotoba burn video.mp4 transcript.json video.subtitled.mp4 --mode bilingual
 kotoba bench clip1.mp3 clip2.mp3 --language auto --to en --repeat 3
 ```
+
+To compare engines on identical cues, run `kotoba retranslate source.json --to fr > opus.json`
+or `kotoba retranslate source.json --to fr --studio /path/model.gguf > studio.json`.
+Use a separate output file. `retranslate` reads a Kotoba JSON transcript, keeps its
+source text, cue IDs, timing and word metadata, clears previous translations, and
+writes a bilingual JSON document to stdout without decoding audio, recognizing speech
+or writing history. `--to` is required and must differ from the transcript language;
+`--studio` enables Studio, while `--device` and repeatable `--context` (exact Studio
+name/term mappings) apply only with `--studio`. `--quiet` hides progress on stderr.
 
 `transcribe` accepts `--format srt|vtt|txt|json`, `--out` (JSON prints to stdout when no
 `--out` is given), `--beam 1..5`, `--threads`, `--title`, repeatable `--context`,

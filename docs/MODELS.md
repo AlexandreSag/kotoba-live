@@ -205,8 +205,11 @@ A temporary authenticated llama-server binds only to 127.0.0.1. Requests disable
 environment proxies and redirects. A first pass gathers proposed names from the
 whole file. Each group of six cues has up to three preceding and following cues
 and prior translations. JSON keys, count and non-empty text are validated before
-applying results. Semantic omissions, inventions and inconsistent names are still
-possible. Review the output. Studio does not identify speakers by voice.
+applying results. A final review pass re-translates only cues whose draft contains a
+neighbouring cue's translation, ignoring short stock phrases and repeated source
+lines; a replacement is kept only if it still contains the required terms and does
+not copy another neighbour. Semantic omissions, inventions and inconsistent names
+are still possible. Review the output. Studio does not identify speakers by voice.
 
 ### Alternative speech recognition
 
@@ -233,6 +236,18 @@ kotoba transcribe film.mkv --language ja --to fr --device cpu \
 ```
 
 Omit either engine flag to use the standard engine for that step.
+
+To compare engines on the same cues without running speech recognition again:
+
+```sh
+kotoba retranslate film.json --to fr > opus.json
+kotoba retranslate film.json --to fr --studio /models/Qwen3-4B-Q4_K_M.gguf \
+  --context "板取裕二=Yuji Itadori" > studio.json
+```
+
+`retranslate` keeps the source text, cue IDs, timing and word metadata, clears the
+previous translations, and writes bilingual JSON to stdout without writing history.
+`--context` entries are Studio name/term mappings and require `--studio`.
 
 
 ### GGUF files tested for 0.4.0

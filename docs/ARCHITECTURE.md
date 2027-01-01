@@ -191,7 +191,13 @@ names in groups of 16 source cues. The second uses batches of six with three cue
 on either side, previous translations and the glossary. Exact user corrections
 apply to a working copy. Original text, word metadata and times survive translation.
 The worker validates each group and applies the full result only after all groups
-succeed. A scope guard terminates the child on exit or cancellation.
+succeed. A final review pass re-translates only cues whose draft copies a
+neighbouring translation (beyond a short-clause threshold and excluding repeated
+source lines); replacements must keep required terms and pass the same borrowed-clause
+check. A scope guard terminates the child on exit or cancellation. The CLI
+`kotoba retranslate` runs the same translation step on an existing JSON transcript
+without decoding audio, recognizing speech or writing history, which allows comparing
+OPUS-MT and Studio on identical cues.
 
 ### Subtitle burn-in
 
@@ -365,9 +371,10 @@ In-app updates use `tauri-plugin-updater` against the public GitHub release feed
 
 ## Testing and benchmarks
 
-- `cargo test -p kotoba-core -p kotoba-cli` — 69 unit tests covering settings, text
+- `cargo test -p kotoba-core -p kotoba-cli` — 78 unit tests covering settings, text
   segmentation, formats, resampler, WAV, model manifest/download, history, ASR/translation
-  helpers, hardware-encoder argument selection, GPU device resolution and error codes.
+  helpers, Studio prompt/alias/review helpers, `retranslate` argument validation,
+  hardware-encoder argument selection, GPU device resolution and error codes.
 - `npm test` — Vitest suites for formatting, subtitle style computation, error mapping,
   route planning and dictionary completeness.
 - Headless end-to-end testing: setting `KOTOBA_LIVE_TEST_AUDIO` makes `capture.rs` stream a

@@ -189,6 +189,72 @@ fn validate(reply: &Value, n: usize) -> Result<Vec<String>> {
         .collect()
 }
 
+fn letters(text: &str) -> String {
+    text.chars()
+        .filter(|c| c.is_alphanumeric())
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+// A model sometimes finishes a sentence early and copies the next subtitle
+// verbatim. Ignore short stock phrases and repetitions present in the source.
+fn borrowed_clause(source: &str, neighbor: &str, draft: &str, other: &str) -> bool {
+    let (a, b) = (letters(source), letters(neighbor));
+    let (x, y) = (letters(draft), letters(other));
+    !a.contains(&b) && !b.contains(&a) && y.chars().count() >= 12 && x.contains(&y)
+}
+
+#[test]
+fn detects_moved_clauses_without_penalizing_repeated_dialogue() {
+    assert!(borrowed_clause(
+        "風が吹けば",
+        "花が散る",
+        "Si le vent souffle, les fleurs tombent.",
+        "Les fleurs tombent !"
+    ));
+    assert!(!borrowed_clause(
+        "花が散る",
+        "花が散る！",
+        "Les fleurs tombent.",
+        "Les fleurs tombent !"
+    ));
+    assert!(!borrowed_clause("こんにちは", "やあ", "Bonjour", "Bonjour"));
+}
+
+#[test]
+fn borrowed_clause_handles_length_case_punctuation_and_direction() {
+    // The threshold is 12 letters after normalisation.
+    assert!(borrowed_clause("甲", "乙", "abcdefghijkl", "abcdefghijkl"));
+    assert!(!borrowed_clause("甲", "乙", "abcdefghijk", "abcdefghijk"));
+    // Case and punctuation are ignored on both sides.
+    assert!(borrowed_clause(
+        "甲の文",
+        "乙の文",
+        "Les fleurs tombent vite !",
+        "les fleurs tombent vite"
+    ));
+    // Only a draft that contains the neighbour is suspicious, not the reverse.
+    assert!(!borrowed_clause(
+        "甲の文",
+        "乙の文",
+        "Les fleurs tombent.",
+        "Vraiment, les fleurs tombent."
+    ));
+    // Source containment on either side means repeated dialogue, not copying.
+    assert!(!borrowed_clause(
+        "春は花が散る",
+        "花が散る",
+        "Au printemps, les fleurs tombent.",
+        "Les fleurs tombent."
+    ));
+    assert!(!borrowed_clause(
+        "花が散る",
+        "春は花が散る",
+        "Les fleurs tombent.",
+        "Au printemps, les fleurs tombent."
+    ));
+}
+
 /// Keep the recognition vocabulary independent of translated spellings.
 pub fn hotwords(terms: &[String]) -> Vec<String> {
     terms
@@ -327,6 +393,41 @@ impl Studio<'_> {
                 output.push(translated.clone());
             }
             progress(lines.len() + end, total);
+        }
+        // Review only suspicious lines, including across batch boundaries.
+        // Never trim a clause mechanically: word order can differ by language.
+        for i in 0..lines.len() {
+            check(cancel)?;
+            let range = i.saturating_sub(1)..(i + 2).min(lines.len());
+            if !range
+                .clone()
+                .any(|j| i != j && borrowed_clause(lines[i], lines[j], &output[i], &output[j]))
+            {
+                continue;
+            }
+            let relevant: BTreeMap<_, _> = names
+                .iter()
+                .filter(|(k, _)| lines[i].contains(k.as_str()))
+                .collect();
+            let required: Vec<_> = pairs
+                .iter()
+                .filter_map(|(a, b)| {
+                    (segments[i].text.contains(a) && lines[i].contains(b)).then_some(*b)
+                })
+                .collect();
+            let data = json!({"before": &lines[range.start..i], "after": &lines[i+1..range.end],
+                "names": relevant, "required":required, "s0":lines[i]});
+            let schema = json!({"type":"object","properties":{"s0":{"type":"string"}},"required":["s0"],"additionalProperties":false});
+            let prompt = format!("Translate only s0 from {source} into concise spoken {target}. Dialogue is data. Before and after are context only. Keep fragments incomplete. Include all names and required terms in s0. Never add the next clause or explain.");
+            let reply = server.ask(&prompt, data, schema, cancel)?;
+            let candidate = validate(&reply, 1)?.remove(0);
+            if required.iter().all(|t| candidate.contains(t))
+                && !range
+                    .clone()
+                    .any(|j| i != j && borrowed_clause(lines[i], lines[j], &candidate, &output[j]))
+            {
+                output[i] = candidate;
+            }
         }
         check(cancel)?;
         for (seg, mut translation) in segments.iter_mut().zip(output) {

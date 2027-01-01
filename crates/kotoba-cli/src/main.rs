@@ -80,6 +80,11 @@ USAGE:
     kotoba models remove <pack-id>...
     kotoba detect <audio-file> [--language auto]
     kotoba transcribe <media-file> [options]
+    kotoba retranslate <transcript.json> --to <lang> [--studio <absolute.gguf>]
+        [--device <auto|cpu|gpu>] [--context <phrase>]... [--quiet]
+        Re-translate a Kotoba JSON transcript to stdout. Keeps source text, cue IDs,
+        timing and words; replaces translations; no audio decoding, history or writes
+        to the input file.
     kotoba translate <text> --from <lang> --to <lang>
     kotoba burn <video> <transcript.json> <output> [--mode bilingual|source|translation]
     kotoba bench <media-file>... [--language auto] [--to <lang>] [--repeat N]
@@ -136,6 +141,7 @@ fn main() -> ExitCode {
         "doctor" => cmd_doctor(&ctx),
         "models" => cmd_models(&ctx, &args[1..]),
         "detect" => cmd_detect(&ctx, &args[1..]),
+        "retranslate" => cmd_retranslate(&ctx, &args[1..]),
         "transcribe" => cmd_transcribe(&ctx, &args[1..]),
         "translate" => cmd_translate(&ctx, &args[1..]),
         "burn" => cmd_burn(&ctx, &args[1..]),
@@ -441,6 +447,93 @@ fn parse_transcribe_args(args: &[String]) -> Result<TranscribeArgs> {
     })
 }
 
+const RETRANSLATE_USAGE: &str = "usage: kotoba retranslate <transcript.json> --to <lang> [--studio <absolute.gguf>] [--device <auto|cpu|gpu>] [--context <phrase>]... [--quiet]";
+
+#[derive(Debug)]
+struct RetranslateArgs {
+    input: String,
+    target: String,
+    studio: Option<String>,
+    device: String,
+    context: Vec<String>,
+    quiet: bool,
+}
+
+fn parse_retranslate_args(args: &[String]) -> Result<RetranslateArgs> {
+    let mut input = None;
+    let mut target = None;
+    let mut studio = None;
+    let mut device = "auto".to_string();
+    let mut context = Vec::new();
+    let mut quiet = false;
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--to" | "-t" => target = Some(arg_value(args, &mut i)?),
+            "--studio" => studio = Some(arg_value(args, &mut i)?),
+            "--device" => device = arg_value(args, &mut i)?,
+            "--context" => context.push(arg_value(args, &mut i)?),
+            "--quiet" | "-q" => quiet = true,
+            other if other.starts_with('-') => {
+                return Err(KotobaError::InvalidInput(format!(
+                    "unknown option '{other}' for retranslate\n{RETRANSLATE_USAGE}"
+                )))
+            }
+            other => {
+                if input.is_some() {
+                    return Err(KotobaError::InvalidInput(format!(
+                        "unexpected argument '{other}'\n{RETRANSLATE_USAGE}"
+                    )));
+                }
+                input = Some(other.to_string());
+            }
+        }
+        i += 1;
+    }
+    let input = input.ok_or_else(|| KotobaError::InvalidInput(RETRANSLATE_USAGE.into()))?;
+    let target = target
+        .ok_or_else(|| KotobaError::InvalidInput(format!("missing --to\n{RETRANSLATE_USAGE}")))?;
+    if !matches!(device.as_str(), "auto" | "cpu" | "gpu") {
+        return Err(KotobaError::InvalidInput(format!(
+            "invalid --device '{}' (expected auto, cpu or gpu)",
+            device
+        )));
+    }
+    if studio.is_none() && !context.is_empty() {
+        return Err(KotobaError::InvalidInput(
+            "--context requires --studio in retranslate".into(),
+        ));
+    }
+    if studio.is_none() && device != "auto" {
+        return Err(KotobaError::InvalidInput(
+            "--device requires --studio in retranslate".into(),
+        ));
+    }
+    Ok(RetranslateArgs {
+        input,
+        target,
+        studio,
+        device,
+        context,
+        quiet,
+    })
+}
+
+fn validate_retranslate_target(transcript_language: &str, requested: &str) -> Result<String> {
+    let target = languages::translation_code(requested);
+    if target.is_empty() || target == "none" {
+        return Err(KotobaError::InvalidInput(
+            "specify a target language with --to".into(),
+        ));
+    }
+    if target == languages::translation_code(transcript_language) {
+        return Err(KotobaError::InvalidInput(format!(
+            "target language '{requested}' matches the transcript language '{transcript_language}'"
+        )));
+    }
+    Ok(target)
+}
+
 fn transcribe_pipeline(ctx: &Ctx, a: &TranscribeArgs) -> Result<Transcript> {
     let ff = Ffmpeg::discover()?;
     let path = Path::new(&a.input);
@@ -517,58 +610,116 @@ fn transcribe_pipeline(ctx: &Ctx, a: &TranscribeArgs) -> Result<Transcript> {
     transcript.stats = Some(outcome.stats);
 
     if let Some(target) = &a.translate_to {
-        let target = kotoba_core::languages::translation_code(target);
-        if target != kotoba_core::languages::translation_code(&transcript.language) {
-            let t0 = Instant::now();
-            let progress = |done: usize, total: usize| {
-                if !a.quiet {
-                    eprint!("\rTranslating… {done}/{total}");
-                }
-            };
-            let used = if let Some(model) = &a.studio {
-                kotoba_core::studio::Studio {
-                    model: Path::new(model),
-                    device: &a.device,
-                    terms: &a.context,
-                }
-                .translate(
-                    &mut transcript.segments,
-                    &transcript.language,
-                    &target,
-                    &cancel,
-                    progress,
-                )?
-            } else {
-                let engine = TranslationEngine::new(
-                    ctx.store.clone(),
-                    TranslationConfig::from(&ctx.settings().translation),
-                );
-                engine.check_route(&transcript.language, &target)?;
-                engine.translate_segments(
-                    &mut transcript.segments,
-                    &transcript.language,
-                    &target,
-                    Some(&cancel),
-                    progress,
-                )?
-            };
-            if !a.quiet {
-                eprintln!("\rTranslated in {:?} using {:?}", t0.elapsed(), used);
-            }
-            transcript.target_language = Some(target);
-            transcript.translated = true;
-            transcript.bilingual = a.bilingual;
-            transcript.translation_models = used;
-            if let Some(stats) = transcript.stats.as_mut() {
-                stats.translation_ms = Some(t0.elapsed().as_millis() as u64);
-            }
-        }
+        let req = TranslationRequest {
+            target,
+            studio: a.studio.as_deref(),
+            device: &a.device,
+            context: &a.context,
+            bilingual: a.bilingual,
+            quiet: a.quiet,
+        };
+        translate_transcript(ctx, &mut transcript, &req, &cancel)?;
     }
     if !a.no_history {
         let history = ctx.history()?;
         history.save(&transcript)?;
     }
     Ok(transcript)
+}
+
+struct TranslationRequest<'a> {
+    target: &'a str,
+    studio: Option<&'a str>,
+    device: &'a str,
+    context: &'a [String],
+    bilingual: bool,
+    quiet: bool,
+}
+
+fn translate_transcript(
+    ctx: &Ctx,
+    transcript: &mut Transcript,
+    req: &TranslationRequest<'_>,
+    cancel: &AtomicBool,
+) -> Result<()> {
+    let target = kotoba_core::languages::translation_code(req.target);
+    if target != kotoba_core::languages::translation_code(&transcript.language) {
+        let t0 = Instant::now();
+        let progress = |done: usize, total: usize| {
+            if !req.quiet {
+                eprint!("\rTranslating… {done}/{total}");
+            }
+        };
+        let used = if let Some(model) = req.studio {
+            kotoba_core::studio::Studio {
+                model: Path::new(model),
+                device: req.device,
+                terms: req.context,
+            }
+            .translate(
+                &mut transcript.segments,
+                &transcript.language,
+                &target,
+                cancel,
+                progress,
+            )?
+        } else {
+            let engine = TranslationEngine::new(
+                ctx.store.clone(),
+                TranslationConfig::from(&ctx.settings().translation),
+            );
+            engine.check_route(&transcript.language, &target)?;
+            engine.translate_segments(
+                &mut transcript.segments,
+                &transcript.language,
+                &target,
+                Some(cancel),
+                progress,
+            )?
+        };
+        if !req.quiet {
+            eprintln!("\rTranslated in {:?} using {:?}", t0.elapsed(), used);
+        }
+        transcript.target_language = Some(target);
+        transcript.translated = true;
+        transcript.bilingual = req.bilingual;
+        transcript.translation_models = used;
+        if let Some(stats) = transcript.stats.as_mut() {
+            stats.translation_ms = Some(t0.elapsed().as_millis() as u64);
+        }
+    }
+    Ok(())
+}
+
+fn retranslate_transcript(
+    ctx: &Ctx,
+    a: &RetranslateArgs,
+    mut transcript: Transcript,
+    cancel: &AtomicBool,
+) -> Result<Transcript> {
+    let target = validate_retranslate_target(&transcript.language, &a.target)?;
+    for segment in &mut transcript.segments {
+        segment.translation = None;
+    }
+    let req = TranslationRequest {
+        target: &target,
+        studio: a.studio.as_deref(),
+        device: &a.device,
+        context: &a.context,
+        bilingual: true,
+        quiet: a.quiet,
+    };
+    translate_transcript(ctx, &mut transcript, &req, cancel)?;
+    Ok(transcript)
+}
+
+fn cmd_retranslate(ctx: &Ctx, args: &[String]) -> Result<()> {
+    let a = parse_retranslate_args(args)?;
+    let data = std::fs::read(&a.input)?;
+    let transcript: Transcript = serde_json::from_slice(&data)?;
+    let transcript = retranslate_transcript(ctx, &a, transcript, &AtomicBool::new(false))?;
+    println!("{}", format_json(&transcript, ContentMode::Bilingual)?);
+    Ok(())
 }
 
 fn cmd_transcribe(ctx: &Ctx, args: &[String]) -> Result<()> {
@@ -805,4 +956,142 @@ fn cmd_bench(ctx: &Ctx, args: &[String]) -> Result<()> {
     // Touch AsrRuntime to keep the symbol referenced in docs builds.
     let _ = std::mem::size_of::<AsrRuntime>();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(values: &[&str]) -> Vec<String> {
+        values.iter().map(|s| (*s).to_string()).collect()
+    }
+
+    #[test]
+    fn retranslate_parses_minimal_arguments() {
+        let a = parse_retranslate_args(&args(&["in.json", "--to", "fr"])).unwrap();
+        assert_eq!(a.input, "in.json");
+        assert_eq!(a.target, "fr");
+        assert_eq!(a.studio, None);
+        assert_eq!(a.device, "auto");
+        assert!(a.context.is_empty());
+        assert!(!a.quiet);
+    }
+
+    #[test]
+    fn retranslate_parses_studio_options() {
+        let a = parse_retranslate_args(&args(&[
+            "--studio",
+            "/models/chat.gguf",
+            "in.json",
+            "--to",
+            "fr",
+            "--device",
+            "cpu",
+            "--context",
+            "板取裕二=Yuji Itadori",
+            "--context",
+            "少な=Sukuna",
+            "-q",
+        ]))
+        .unwrap();
+        assert_eq!(a.input, "in.json");
+        assert_eq!(a.target, "fr");
+        assert_eq!(a.studio.as_deref(), Some("/models/chat.gguf"));
+        assert_eq!(a.device, "cpu");
+        assert_eq!(
+            a.context,
+            [
+                "板取裕二=Yuji Itadori".to_string(),
+                "少な=Sukuna".to_string()
+            ]
+        );
+        assert!(a.quiet);
+    }
+
+    #[test]
+    fn retranslate_requires_input_and_target() {
+        for empty in [args(&[]), args(&["--to", "fr"]), args(&["in.json"])] {
+            let err = parse_retranslate_args(&empty).unwrap_err();
+            assert_eq!(err.code(), "invalid_input");
+            assert!(err.to_string().contains("retranslate"));
+            assert!(err.to_string().contains("usage: kotoba retranslate"));
+        }
+    }
+
+    #[test]
+    fn retranslate_rejects_asr_and_output_options() {
+        for flag in [
+            "--format",
+            "--out",
+            "--language",
+            "--whisper",
+            "--title",
+            "--beam",
+            "--threads",
+            "--bilingual",
+            "--no-history",
+        ] {
+            let err = parse_retranslate_args(&args(&["in.json", "--to", "fr", flag])).unwrap_err();
+            assert_eq!(err.code(), "invalid_input");
+            assert!(err
+                .to_string()
+                .contains(&format!("unknown option '{flag}'")));
+        }
+    }
+
+    #[test]
+    fn retranslate_scopes_studio_options() {
+        let err = parse_retranslate_args(&args(&["in.json", "--to", "fr", "--context", "a=b"]))
+            .unwrap_err();
+        assert!(err.to_string().contains("--context requires --studio"));
+        let err = parse_retranslate_args(&args(&["in.json", "--to", "fr", "--device", "cpu"]))
+            .unwrap_err();
+        assert!(err.to_string().contains("--device requires --studio"));
+        let err = parse_retranslate_args(&args(&[
+            "in.json",
+            "--to",
+            "fr",
+            "--studio",
+            "/models/chat.gguf",
+            "--device",
+            "tpu",
+        ]))
+        .unwrap_err();
+        assert!(err.to_string().contains("invalid --device"));
+
+        let ok = parse_retranslate_args(&args(&[
+            "in.json",
+            "--to",
+            "fr",
+            "--studio",
+            "/models/chat.gguf",
+            "--device",
+            "gpu",
+            "--context",
+            "a=b",
+        ]))
+        .unwrap();
+        assert_eq!(ok.device, "gpu");
+        assert_eq!(ok.context, ["a=b"]);
+    }
+
+    #[test]
+    fn retranslate_rejects_extra_positionals() {
+        let err =
+            parse_retranslate_args(&args(&["in.json", "other.json", "--to", "fr"])).unwrap_err();
+        assert!(err.to_string().contains("unexpected argument 'other.json'"));
+    }
+
+    #[test]
+    fn retranslate_validates_target_language() {
+        assert_eq!(validate_retranslate_target("ja", "fr").unwrap(), "fr");
+        assert_eq!(validate_retranslate_target("ja-Hira", "fr").unwrap(), "fr");
+        assert_eq!(validate_retranslate_target("fr", "EN").unwrap(), "en");
+        for requested in ["", "none", "ja"] {
+            let err = validate_retranslate_target("ja", requested).unwrap_err();
+            assert_eq!(err.code(), "invalid_input");
+        }
+        let err = validate_retranslate_target("ja-Hira", "ja").unwrap_err();
+        assert!(err.to_string().contains("matches the transcript language"));
+    }
 }
