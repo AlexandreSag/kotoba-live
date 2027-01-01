@@ -75,7 +75,21 @@ export function ImportPage() {
   const [script, setScript] = useState<"kanji" | "hiragana" | "katakana">(settings.subtitleStyle.japaneseScript);
   const [target, setTarget] = useState(settings.live.targetLanguage || "none");
   const [bilingual, setBilingual] = useState(settings.live.bilingual);
-  const [quality, setQuality] = useState<"fast" | "balanced" | "accurate">("balanced");
+  const [quality, setQuality] = useState<"fast" | "balanced" | "accurate" | "studio">("balanced");
+  const [gguf, setGguf] = useState(() => localStorage.getItem("kotoba.studio.gguf") ?? "");
+  const useStudio = quality === "studio" && target !== "none" &&
+    (language === "auto" || baseLanguage(language) !== baseLanguage(target));
+  const selectGguf = async () => {
+    try {
+      const file = await openDialog({ multiple: false, filters: [{ name: "GGUF", extensions: ["gguf"] }] });
+      if (typeof file === "string") {
+        setGguf(file);
+        localStorage.setItem("kotoba.studio.gguf", file);
+      }
+    } catch (err) {
+      toast("error", String(err));
+    }
+  };
   const [keywords, setKeywords] = useState("");
 
   const [running, setRunning] = useState(false);
@@ -245,11 +259,11 @@ export function ImportPage() {
   const requiredPacks = useMemo(() => {
     const packs: string[] = [];
     packs.push(...requiredAsrPacks(effectiveLanguage, packList));
-    if (!isAuto && target !== "none") {
+    if (!isAuto && target !== "none" && !useStudio) {
       packs.push(...requiredTranslationPacks(baseLanguage(effectiveLanguage), baseLanguage(target), packList));
     }
     return Array.from(new Set(packs));
-  }, [effectiveLanguage, isAuto, target, packList]);
+  }, [effectiveLanguage, isAuto, target, packList, useStudio]);
 
   const installedIds = useMemo(() => new Set(models.filter((m) => m.installed).map((m) => m.pack.id)), [models]);
   const missingRequired = requiredPacks.filter((id) => !installedIds.has(id));
@@ -275,7 +289,7 @@ export function ImportPage() {
     setRunning(true);
     const jobId = uid();
     jobIdRef.current = jobId;
-    const beam = quality === "fast" ? 1 : quality === "accurate" ? 5 : 3;
+    const beam = quality === "fast" ? 1 : quality === "accurate" || quality === "studio" ? 5 : 3;
     const phrases = keywords
       .split(/[,\n;]/)
       .map((s) => s.trim())
@@ -292,6 +306,7 @@ export function ImportPage() {
         threads: settings.live.threads || undefined,
         title: title.trim() || null,
         contextPhrases: phrases,
+        studioModel: useStudio ? gguf : undefined,
         saveHistory: true,
       });
       if (!mountedRef.current) return;
@@ -553,6 +568,7 @@ export function ImportPage() {
                         [
                           { key: "fast", title: t("import.options.qualityFast"), hint: t("import.options.qualityFastHint") },
                           { key: "balanced", title: t("import.options.qualityBalanced"), hint: t("import.options.qualityBalancedHint") },
+                          { key: "studio", title: "Studio", hint: t("import.studio.hint") },
                           { key: "accurate", title: t("import.options.qualityAccurate"), hint: t("import.options.qualityAccurateHint") },
                         ] as const
                       ).map((q) => (
@@ -572,6 +588,16 @@ export function ImportPage() {
                       ))}
                     </div>
                   </div>
+
+                  {useStudio ? (
+                    <div className="field">
+                      <span className="field-label">llama.cpp · {t(`settings.translation.device.${settings.translation.device}`)}</span>
+                      <button type="button" className="btn btn-secondary" title={gguf} disabled={running} onClick={() => void selectGguf()}>
+                        <FolderOpen size={15} /> {gguf ? fileName(gguf) : t("import.studio.select")}
+                      </button>
+                      <span className="field-hint">{t("import.studio.requirements")}</span>
+                    </div>
+                  ) : null}
 
                   <div className="field">
                     <label className="field-label" htmlFor="import-keywords">
@@ -696,7 +722,7 @@ export function ImportPage() {
                     <button
                       type="button"
                       className="btn btn-primary btn-lg btn-block"
-                      disabled={missingRequired.length > 0 || probing || !media || !info.ffmpeg}
+                      disabled={(useStudio && !gguf) || missingRequired.length > 0 || probing || !media || !info.ffmpeg}
                       onClick={() => void startJob()}
                     >
                       <Sparkles size={17} />

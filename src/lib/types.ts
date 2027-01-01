@@ -392,6 +392,7 @@ export interface TranscribeFileRequest {
   threads?: number;
   title?: string | null;
   contextPhrases?: string[];
+  studioModel?: string;
   saveHistory?: boolean;
 }
 

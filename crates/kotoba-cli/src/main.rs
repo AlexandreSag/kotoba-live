@@ -93,6 +93,8 @@ TRANSCRIBE OPTIONS:
     --format <srt|vtt|txt|json>  Output format (default: srt)
     --out <path>             Output file (default: <media>.<ext> in current directory)
     --title <text>           Transcript title
+    --studio <absolute.gguf> Direct contextual translation via local llama-server
+    --device <auto|cpu|gpu>  Studio device (default: auto)
     --context <phrase>       Context/hotword phrase (repeatable)
     --no-history             Do not save to the local history
     --quiet                  Hide progress output
@@ -340,6 +342,8 @@ struct TranscribeArgs {
     out: Option<String>,
     title: Option<String>,
     context: Vec<String>,
+    studio: Option<String>,
+    device: String,
     no_history: bool,
     quiet: bool,
 }
@@ -355,6 +359,8 @@ fn parse_transcribe_args(args: &[String]) -> Result<TranscribeArgs> {
     let mut out = None;
     let mut title = None;
     let mut context = Vec::new();
+    let mut studio = None;
+    let mut device = String::from("auto");
     let mut no_history = false;
     let mut quiet = false;
     let mut i = 0;
@@ -388,6 +394,8 @@ fn parse_transcribe_args(args: &[String]) -> Result<TranscribeArgs> {
             }
             "--out" | "-o" => out = Some(arg_value(args, &mut i)?),
             "--title" => title = Some(arg_value(args, &mut i)?),
+            "--studio" => studio = Some(arg_value(args, &mut i)?),
+            "--device" => device = arg_value(args, &mut i)?,
             "--context" => context.push(arg_value(args, &mut i)?),
             "--no-history" => no_history = true,
             "--quiet" | "-q" => quiet = true,
@@ -421,6 +429,8 @@ fn parse_transcribe_args(args: &[String]) -> Result<TranscribeArgs> {
         out,
         title,
         context,
+        studio,
+        device,
         no_history,
         quiet,
     })
@@ -486,35 +496,48 @@ fn transcribe_pipeline(ctx: &Ctx, a: &TranscribeArgs) -> Result<Transcript> {
     if let Some(target) = &a.translate_to {
         let target = kotoba_core::languages::translation_code(target);
         if target != kotoba_core::languages::translation_code(&transcript.language) {
-            let settings = ctx.settings();
-            let engine = TranslationEngine::new(
-                ctx.store.clone(),
-                TranslationConfig::from(&settings.translation),
-            );
-            let route = engine.check_route(&transcript.language, &target)?;
-            if !route.is_empty() {
-                let t0 = Instant::now();
-                let used = engine.translate_segments(
+            let t0 = Instant::now();
+            let progress = |done: usize, total: usize| {
+                if !a.quiet {
+                    eprint!("\rTranslating… {done}/{total}");
+                }
+            };
+            let used = if let Some(model) = &a.studio {
+                kotoba_core::studio::Studio {
+                    model: Path::new(model),
+                    device: &a.device,
+                    terms: &a.context,
+                }
+                .translate(
+                    &mut transcript.segments,
+                    &transcript.language,
+                    &target,
+                    &cancel,
+                    progress,
+                )?
+            } else {
+                let engine = TranslationEngine::new(
+                    ctx.store.clone(),
+                    TranslationConfig::from(&ctx.settings().translation),
+                );
+                engine.check_route(&transcript.language, &target)?;
+                engine.translate_segments(
                     &mut transcript.segments,
                     &transcript.language,
                     &target,
                     Some(&cancel),
-                    |done, total| {
-                        if !a.quiet {
-                            eprint!("\rTranslating… {done}/{total}");
-                        }
-                    },
-                )?;
-                if !a.quiet {
-                    eprintln!("\rTranslated in {:?} using {:?}", t0.elapsed(), used);
-                }
-                transcript.target_language = Some(target);
-                transcript.translated = true;
-                transcript.bilingual = a.bilingual;
-                transcript.translation_models = used;
-                if let Some(stats) = transcript.stats.as_mut() {
-                    stats.translation_ms = Some(t0.elapsed().as_millis() as u64);
-                }
+                    progress,
+                )?
+            };
+            if !a.quiet {
+                eprintln!("\rTranslated in {:?} using {:?}", t0.elapsed(), used);
+            }
+            transcript.target_language = Some(target);
+            transcript.translated = true;
+            transcript.bilingual = a.bilingual;
+            transcript.translation_models = used;
+            if let Some(stats) = transcript.stats.as_mut() {
+                stats.translation_ms = Some(t0.elapsed().as_millis() as u64);
             }
         }
     }

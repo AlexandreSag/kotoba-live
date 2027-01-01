@@ -40,6 +40,8 @@ pub struct TranscribeFileRequest {
     pub title: Option<String>,
     #[serde(default)]
     pub context_phrases: Vec<String>,
+    #[serde(default)]
+    pub studio_model: Option<String>,
     #[serde(default = "default_true")]
     pub save_history: bool,
 }
@@ -240,32 +242,45 @@ fn run_file_job_inner(
             0.74,
             None,
         );
-        let engine = state.translator();
-        engine
-            .check_route(&transcript.language, t)
-            .map_err(ApiError::from)?;
         let started = Instant::now();
-        let total = transcript.segments.len().max(1);
-        let used = engine
-            .translate_segments(
+        let progress = |done: usize, total: usize| {
+            let frac = done as f32 / total.max(1) as f32;
+            emit_progress(
+                app,
+                job_id,
+                kotoba_core::JobPhase::Translating,
+                frac,
+                0.74 + 0.2 * frac,
+                Some(format!("{done}/{total}")),
+            );
+        };
+        let used = if let Some(model) = &request.studio_model {
+            kotoba_core::studio::Studio {
+                model: Path::new(model),
+                device: &state.settings().translation.device,
+                terms: &request.context_phrases,
+            }
+            .translate(
+                &mut transcript.segments,
+                &transcript.language,
+                t,
+                cancel.as_ref(),
+                progress,
+            )
+        } else {
+            let engine = state.translator();
+            engine
+                .check_route(&transcript.language, t)
+                .map_err(ApiError::from)?;
+            engine.translate_segments(
                 &mut transcript.segments,
                 &transcript.language,
                 t,
                 Some(cancel.as_ref()),
-                |done, total| {
-                    let frac = done as f32 / total.max(1) as f32;
-                    emit_progress(
-                        app,
-                        job_id,
-                        kotoba_core::JobPhase::Translating,
-                        frac,
-                        0.74 + 0.2 * frac,
-                        Some(format!("{done}/{total}")),
-                    );
-                },
+                progress,
             )
-            .map_err(ApiError::from)?;
-        let _ = total;
+        }
+        .map_err(ApiError::from)?;
         transcript.target_language = Some(t.clone());
         transcript.translated = transcript.segments.iter().any(|s| s.translation.is_some());
         transcript.bilingual = request.bilingual && transcript.translated;
