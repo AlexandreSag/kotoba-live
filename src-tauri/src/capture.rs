@@ -39,6 +39,52 @@ pub enum CaptureMsg {
     Error(String),
 }
 
+/// Audio callbacks must never wait for the decoder. If it stalls, stop accepting
+/// audio at the first gap and let the worker save the contiguous recording.
+#[derive(Clone)]
+pub struct CaptureSender {
+    tx: mpsc::SyncSender<CaptureMsg>,
+    overflow: Arc<AtomicBool>,
+}
+
+pub fn channel() -> (CaptureSender, mpsc::Receiver<CaptureMsg>, Arc<AtomicBool>) {
+    let (tx, rx) = mpsc::sync_channel(4096);
+    let overflow = Arc::new(AtomicBool::new(false));
+    (
+        CaptureSender {
+            tx,
+            overflow: overflow.clone(),
+        },
+        rx,
+        overflow,
+    )
+}
+
+impl CaptureSender {
+    fn send(&self, msg: CaptureMsg) -> Result<(), ()> {
+        if self.overflow.load(Ordering::Relaxed) {
+            return Err(());
+        }
+        self.tx.try_send(msg).map_err(|err| {
+            if matches!(err, mpsc::TrySendError::Full(_)) {
+                self.overflow.store(true, Ordering::Relaxed);
+            }
+        })
+    }
+}
+
+#[test]
+fn overload_never_resumes_after_a_gap() {
+    let (tx, rx, overflow) = channel();
+    for _ in 0..4096 {
+        assert!(tx.send(CaptureMsg::Audio(vec![0.])).is_ok());
+    }
+    assert!(tx.send(CaptureMsg::Audio(vec![1.])).is_err());
+    assert!(overflow.load(Ordering::Relaxed));
+    rx.recv().unwrap();
+    assert!(tx.send(CaptureMsg::Audio(vec![2.])).is_err());
+}
+
 pub struct CaptureHandle {
     pub stop: Arc<AtomicBool>,
     join: Option<JoinHandle<()>>,
@@ -185,7 +231,7 @@ fn is_monitor<D: DeviceTrait>(device: &D) -> bool {
 pub fn start_capture(
     source: AudioSourceKind,
     device_name: Option<String>,
-    tx: mpsc::Sender<CaptureMsg>,
+    tx: CaptureSender,
 ) -> Result<CaptureHandle, String> {
     // Deterministic test feeder for headless environments.
     if let Ok(path) = std::env::var("KOTOBA_LIVE_TEST_AUDIO") {
@@ -236,7 +282,7 @@ pub fn start_capture(
 #[cfg(target_os = "linux")]
 fn start_pulse_monitor(
     device_name: Option<&str>,
-    tx: mpsc::Sender<CaptureMsg>,
+    tx: CaptureSender,
 ) -> Result<CaptureHandle, String> {
     use futures::executor::block_on;
     use pulseaudio::protocol::{self, ChannelMap, SampleFormat, SampleSpec};
@@ -408,7 +454,7 @@ fn default_monitor<'a>(
 fn run_capture_thread(
     source: AudioSourceKind,
     device_name: Option<String>,
-    tx: mpsc::Sender<CaptureMsg>,
+    tx: CaptureSender,
     stop: Arc<AtomicBool>,
     ready: mpsc::Sender<Result<(), String>>,
 ) {
@@ -502,7 +548,7 @@ fn resolve_device(
 fn build_and_play(
     source: AudioSourceKind,
     device_name: Option<&str>,
-    tx: mpsc::Sender<CaptureMsg>,
+    tx: CaptureSender,
 ) -> Result<cpal::Stream, String> {
     let host = default_host()?;
     let (device, supported) = resolve_device(&host, source, device_name)?;
@@ -541,7 +587,7 @@ fn ensure_supported_format(format: SampleFormat) -> Result<(), String> {
     }
 }
 
-fn make_err_fn(tx: mpsc::Sender<CaptureMsg>) -> impl FnMut(CpalError) + Send + 'static {
+fn make_err_fn(tx: CaptureSender) -> impl FnMut(CpalError) + Send + 'static {
     move |e: CpalError| {
         if is_transient_capture_error(e.kind()) {
             return;
@@ -556,7 +602,7 @@ fn build_stream_for_format(
     config: &cpal::StreamConfig,
     channels: usize,
     resampler: Arc<Mutex<StreamResampler>>,
-    tx: mpsc::Sender<CaptureMsg>,
+    tx: CaptureSender,
 ) -> Result<cpal::Stream, cpal::Error> {
     let err_fn = make_err_fn(tx.clone());
     match format {
@@ -588,7 +634,7 @@ fn build_typed<T>(
     config: &cpal::StreamConfig,
     channels: usize,
     resampler: Arc<Mutex<StreamResampler>>,
-    tx: mpsc::Sender<CaptureMsg>,
+    tx: CaptureSender,
     err_fn: impl FnMut(CpalError) + Send + 'static,
 ) -> Result<cpal::Stream, cpal::Error>
 where
@@ -633,7 +679,7 @@ where
 }
 
 /// Real-time playback of a media file through the capture pipeline (headless tests).
-fn start_test_feeder(path: String, tx: mpsc::Sender<CaptureMsg>) -> Result<CaptureHandle, String> {
+fn start_test_feeder(path: String, tx: CaptureSender) -> Result<CaptureHandle, String> {
     let ff = Ffmpeg::discover().map_err(|e| e.to_string())?;
     let pcm = ff
         .decode_pcm(Path::new(&path), None, |_| {})

@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, RecvTimeoutError};
+use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Condvar, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -148,6 +148,12 @@ impl TransCtx {
         if q.closed {
             return;
         }
+        // The transcript owns the source. Backfill excess jobs at finalization
+        // instead of retaining a second unbounded copy when inference stalls.
+        if q.commits.len() >= 64 {
+            return;
+        }
+        q.partial = None;
         q.commits.push_back(CommitJob {
             seg_id,
             text,
@@ -173,6 +179,16 @@ impl TransCtx {
             not_before_ms: now.saturating_add(self.partial_debounce_ms),
         });
         cv.notify_all();
+    }
+
+    fn discard_replaced(&self) {
+        let (lock, _) = &*self.queue;
+        let mut q = lock.lock().unwrap_or_else(|p| p.into_inner());
+        if let Ok(mut s) = self.shared.lock() {
+            s.pending_commits = s.pending_commits.saturating_sub(q.commits.len() as u32);
+        }
+        q.commits.clear();
+        q.partial = None;
     }
 
     fn close(&self) {
@@ -403,19 +419,33 @@ fn spawn_translator(
                             trace_skip("stale_seq");
                             continue;
                         }
-                        let current = state.snapshot();
-                        if current.partial_text.trim() != job.text {
+                        if state
+                            .inner
+                            .live
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner())
+                            .snapshot
+                            .partial_text
+                            .trim()
+                            != job.text
+                        {
                             trace_skip("text_changed");
                             continue;
                         }
                         match result {
                             Ok(translated) => {
                                 let output = translated.clone();
+                                let mut applied = false;
                                 publish(&app, &state, |snap| {
                                     if snap.partial_text.trim() == job.text {
+                                        applied = true;
                                         snap.partial_translation = Some(translated);
                                     }
                                 });
+                                if !applied {
+                                    trace_skip("text_changed");
+                                    continue;
+                                }
                                 if trace::enabled() {
                                     trace::event(
                                         "trans_applied",
@@ -676,6 +706,9 @@ impl EvState<'_> {
                     self.partial_cue_start = None;
                     self.last_partial_sent.clear();
                     let (new_segments, _, _) = self.split_segments(&words, false);
+                    if let Some(ctx) = &self.trans {
+                        ctx.discard_replaced();
+                    }
                     let old = self.state.snapshot();
                     let translated: HashMap<String, String> = old
                         .segments
@@ -733,8 +766,13 @@ impl EvState<'_> {
                         );
                     }
                     let changed = {
-                        let snap = self.state.snapshot();
-                        snap.partial_text != cue
+                        let live = self
+                            .state
+                            .inner
+                            .live
+                            .lock()
+                            .unwrap_or_else(|p| p.into_inner());
+                        live.snapshot.partial_text != cue
                     };
                     if !changed {
                         continue;
@@ -996,7 +1034,7 @@ fn run_worker(
     }
 
     // ---- 1. Start capturing audio -----------------------------------------------------
-    let (cap_tx, cap_rx) = mpsc::channel::<CaptureMsg>();
+    let (cap_tx, cap_rx, overflow) = capture::channel();
     let mut capture: CaptureHandle =
         match capture::start_capture(req.source, req.device.clone(), cap_tx) {
             Ok(c) => c,
@@ -1375,7 +1413,7 @@ fn run_worker(
     let mut current_level = 0f32;
     let mut last_level_emit = Instant::now() - Duration::from_secs(1);
     let mut last_trace_tick = Instant::now();
-    while !stop.load(Ordering::Relaxed) {
+    while !stop.load(Ordering::Relaxed) && !overflow.load(Ordering::Relaxed) {
         let wait = if pending.len() >= FEED_SLICE {
             Duration::from_millis(1)
         } else {
@@ -1393,7 +1431,7 @@ fn run_worker(
                 break;
             }
         }
-        loop {
+        while pending.len() < 16_000 {
             match cap_rx.try_recv() {
                 Ok(CaptureMsg::Audio(chunk)) => pending.extend(chunk),
                 Ok(CaptureMsg::Error(e)) => {
@@ -1481,9 +1519,17 @@ fn run_worker(
         return;
     }
 
-    // Feed whatever remains, then finish the session.
-    if !pending.is_empty() {
-        let chunk: Vec<f32> = pending.drain(..).collect();
+    // Stop the producer first. Flush every accepted sample, including audio
+    // captured during the last re-decode, without growing the pending buffer.
+    capture.stop();
+    ev.partial_enabled = false;
+    for chunk in std::iter::once(pending).chain(cap_rx.try_iter().filter_map(|msg| match msg {
+        CaptureMsg::Audio(samples) => Some(samples),
+        CaptureMsg::Error(_) => None,
+    })) {
+        if chunk.is_empty() {
+            continue;
+        }
         feed(
             &chunk,
             &mut session,
@@ -1493,11 +1539,9 @@ fn run_worker(
             &mut audio_samples,
         );
     }
-    ev.partial_enabled = false;
     let finish_events = session.finish();
     ev.on_events(finish_events);
     drop(session);
-    capture.stop();
 
     // Stop accepting new jobs; wait for outstanding committed translations.
     ev.trans = None;
@@ -1662,6 +1706,13 @@ fn run_worker(
         }
         let _ = windows::hide_overlay(&app, &state);
         let _ = app.emit("live://finished", &transcript);
+        if overflow.load(Ordering::Relaxed) {
+            fail_worker(
+                &app,
+                &state,
+                "Capture queue full. Recording stopped before the first audio gap.".into(),
+            );
+        }
     } else {
         let _ = std::fs::remove_file(&wav_path);
         if let Some(err) = final_error {
