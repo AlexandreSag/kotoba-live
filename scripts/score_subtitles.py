@@ -100,7 +100,8 @@ def live(run, source):
     session = next(e["sessionId"] for e in events if e["type"] == "live_start")
     offset = alignment(run/"data"/"recordings"/(session+".wav"), source)
     zero = int((trace/"play_start.txt").read_text()) - offset
-    first, extensions, revisions = [], [], []
+    first, extensions, revisions, replays = [], [], [], []
+    recent = []
     final, translated, final_tr = [], [], []
     last = last_full = last_tr = ""
     meta = {}
@@ -137,12 +138,16 @@ def live(run, source):
         lag = e["t"] - zero - event["lastEndMs"]
         full = norm(event["fullText"])
         if text != last:
-            if not last_full:
+            recent = [(t, s) for t, s in recent if e["t"] - t < 12000]
+            if not last_full and full and any(full in s for _, s in recent):
+                replays.append(lag)
+            elif not last_full:
                 first.append(lag)
             elif not full.startswith(last_full):
                 revisions.append(lag)
             else:
                 extensions.append(lag)
+            recent.append((e["t"], full))
             last, last_full = text, full
         if tr and tr != last_tr:
             translated.append(lag)
@@ -154,7 +159,7 @@ def live(run, source):
             rows = csv.DictReader(line for line in path.read_text().splitlines() if not line.startswith("#"))
             return max((float(row[key]) for row in rows), default=None)
 
-    metrics = dict(offsetMs=offset, first=stats(first), extensions=stats(extensions),
+    metrics = dict(offsetMs=offset, first=stats(first), replays=stats(replays), extensions=stats(extensions),
                    firstOrExtended=stats(first + extensions), revised=stats(revisions),
                    commit=stats(final), translated=stats(translated), translationCommit=stats(final_tr),
                    rssKiB=peak("samples.csv", "rss_kb"), gpuMiB=peak("gpu.csv", "mem_used_mb"))

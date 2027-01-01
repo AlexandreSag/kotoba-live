@@ -123,7 +123,7 @@ EvState: sentence freeze + cue segmentation (profile-scaled line length) +
       ├─► live://snapshot (segments + rolling partial cue)
       ├─► WAV recording (editor)
       └─► TransCtx queue ──► dedicated translation thread
-                             • commits first, in order, never dropped
+                             • 64 queued commits, overflow backfilled at stop
                              • partial: latest-wins slot, stale jobs skipped
                              • results applied directly to the snapshot
 ```
@@ -138,6 +138,11 @@ EvState: sentence freeze + cue segmentation (profile-scaled line length) +
 - With `language = auto`, audio is buffered until tinylid produces a confident guess
   (minimum `autoDetectSeconds`, hard cap 20 s) before the ASR model is loaded. Japanese is
   re-mapped to the script chosen in settings (`ja`, `ja-Hira`, `ja-Kana`).
+- Capture callbacks use nonblocking sends to a 4,096-message channel. On saturation
+  the worker stops at the first audio gap, drains the accepted prefix and reports an
+  error. A replaced transcript invalidates queued translations for the old IDs.
+  Untranslated cues are retried at shutdown if the engine is healthy. A blocked
+  inference can still delay thread join. Snapshot and transcript size grow with text.
 - The translation route is preloaded and warmed up (one tiny inference per pack, encoder
   + decoder sessions and KV-cache tensors) before the session reports `Listening`, so the
   first partial translation no longer pays model load or allocator warm-up.
@@ -164,7 +169,7 @@ EvState: sentence freeze + cue segmentation (profile-scaled line length) +
 
 ```
 probe (ffprobe) → decode to 16 kHz mono (ffmpeg, cancellable) → language mode
-  → transcribe_pcm (auto LID or fixed model, 0.25 s streaming chunks, bounded memory)
+  → pcm_blocks → transcribe_blocks (TinyASR) or isolated faster-whisper worker
   → readable cue segmentation (long phrases split to subtitle line length)
   → chunked translation (profile-scaled chunk size) → history.save
   → job://progress events → editor
@@ -173,9 +178,17 @@ probe (ffprobe) → decode to 16 kHz mono (ffmpeg, cancellable) → language mod
 Progress phases: `probing`, `decodingAudio`, `detectingLanguage | loadingModel`,
 `transcribing`, `translating`, `done | failed | cancelled`. `cancel_job` flips the job's
 atomic flag; ffmpeg and the ASR loop check it cooperatively. Long files are processed as
-a stream of small blocks: audio is fed in 0.25 s chunks and committed phrases are cut
-into subtitle cues as they arrive, so hours-long recordings do not produce oversized
-segments, and translation splits each cue into model-sized chunks.
+a stream of 0.25 s blocks. TinyASR buffers up to 30 seconds for automatic language
+detection. File cues are built from the recognized words and their timestamps.
+The alternative worker holds at most about a minute of PCM per request. Word and
+cue lists remain proportional to transcript length.
+
+Studio runs one local llama-server per import. The first pass collects candidate
+names in groups of 16 source cues. The second uses batches of six with three cues
+on either side, previous translations and the glossary. Exact user corrections
+apply to a working copy. Original text, word metadata and times survive translation.
+The worker validates each group and applies the full result only after all groups
+succeed. A scope guard terminates the child on exit or cancellation.
 
 ### Subtitle burn-in
 
@@ -349,7 +362,7 @@ In-app updates use `tauri-plugin-updater` against the public GitHub release feed
 
 ## Testing and benchmarks
 
-- `cargo test -p kotoba-core -p kotoba-cli` — 64 unit tests covering settings, text
+- `cargo test -p kotoba-core -p kotoba-cli` — 69 unit tests covering settings, text
   segmentation, formats, resampler, WAV, model manifest/download, history, ASR/translation
   helpers, hardware-encoder argument selection, GPU device resolution and error codes.
 - `npm test` — Vitest suites for formatting, subtitle style computation, error mapping,

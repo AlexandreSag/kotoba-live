@@ -28,7 +28,7 @@
   M2M100 translation models, VAD/LID/punctuation engines) downloaded only when you ask for
   them. Once installed, the app works fully offline.
 - **Private by design** — audio, transcripts, history and models never leave the machine.
-  The only network access is the explicit model download you start.
+  Model downloads and update checks use the network. Inference works offline.
 - **Premium interface** — a warm “Sumi & Vermilion” design language built around one
   unified **Fuji Caption** mark (rising sun, Mount Fuji, bilingual caption cards) on every
   surface — app icon, splash screen, title bar and favicon — in light and dark themes,
@@ -200,6 +200,19 @@ transcription, translation, export and burn-in stay fully local.
   transcript opens in the **Editor**, where you can refine it, export subtitles or burn
   them into the video.
 
+### Names and optional Studio engines
+
+In Settings → Live, enter comma-separated names before starting. Optional Japanese
+session memory boosts repeated katakana terms after two separate commits. It never
+writes learned terms to disk. A hint can still be ignored by the recognizer.
+
+Import streams audio in bounded blocks. Standard profiles use TinyASR and OPUS-MT.
+For difficult dialogue, try **faster-whisper** and select a local model directory.
+For direct contextual translation, choose **Studio**, a target language and a GGUF
+chat model. These optional engines require [local setup](docs/MODELS.md#optional-studio-engines-04).
+Studio checks names across the file and uses nearby dialogue. Review the result
+against the original before export. See the [measured comparison](docs/BENCHMARKS.md).
+
 ### Data directory
 
 Settings, history and models live in the platform application-data directory for
@@ -223,7 +236,7 @@ Kotoba Live publishes signed releases on the public GitHub repository
   issued for a different version) and installs it: passive NSIS installer on Windows,
   `.deb` or AppImage on Linux, `.app` archive on macOS — then restarts the app.
 
-Published releases: **v0.3.1** (current — GPU translation sessions cap CPU-fallback
+Published releases: **v0.4.0** (streamed imports, timed words, live vocabulary and optional local Studio engines), **v0.3.1** (GPU translation sessions cap CPU-fallback
 threads for lower live latency, tuned NVENC p4/hq burn-in encoding, first-display
 latency metrics and GPU NVML sampling; see `RELEASE_NOTES.md`), **v0.3.0** (real-time live
 subtitles and translation with preloaded models, translation profiles, direct
@@ -285,11 +298,12 @@ overlay, survived partial translations displayed live and saved the session to h
    version being built, so notes can never silently fall back to the generic template.
    That step is a POSIX `sh` script pinned to `shell: bash`, because the Windows runner's
    default shell is PowerShell.
-3. Commit and push to `main`, then run the Release workflow (`platform=windows`, then
-   `platform=linux`; `all` also builds macOS). Each job signs its installer with the
+3. Commit and push to `main`, then run the Release workflow (`platform=desktop` for Windows
+   and Linux, or `all` to include macOS). Each job signs its installer with the
    `TAURI_SIGNING_PRIVATE_KEY` / `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` repository secrets and
    creates or merges `latest.json` on the draft release `vX.Y.Z`.
-4. Before publishing, optionally run the Windows walkthrough in a local Windows VM
+4. Download the draft assets and run `python3 scripts/verify_release.py <folder> X.Y.Z`
+   with Python 3.11+ and cryptography installed. Optionally run the Windows walkthrough in a local Windows VM
    (silent install of the draft installer, live system-audio transcription, in-app update
    from the previous release), then publish the draft release
    (`gh release edit vX.Y.Z --draft=false --latest`, or the GitHub UI). Installed apps

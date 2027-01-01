@@ -27,6 +27,7 @@ class Metrics(unittest.TestCase):
                        dict(type="snapshot", t=t, partialText=text, partialTranslation=None, segments=[])]
         seg = dict(id="1", text="ac", endMs=200, translation="xy")
         events.append(dict(type="snapshot", t=2000, partialText="", partialTranslation=None, segments=[seg]))
+        events.append(dict(type="snapshot", t=2100, partialText="ac", partialTranslation=None, segments=[seg]))
         events.append(dict(type="replace"))
         events.append(dict(type="snapshot", t=2500, segments=[dict(seg, id="2")]))
         with tempfile.TemporaryDirectory() as d:
@@ -36,7 +37,7 @@ class Metrics(unittest.TestCase):
             (trace / "play_start.txt").write_text("1000")
             segments, metrics = score.live(Path(d), None)
         self.assertEqual(segments[0]["id"], "2")
-        for key, lag in [("first", 500), ("extensions", 600), ("revised", 700), ("commit", 900)]:
+        for key, lag in [("first", 500), ("extensions", 600), ("revised", 700), ("commit", 900), ("replays", 1000)]:
             self.assertEqual(metrics[key], [1, lag, lag])
 
 
