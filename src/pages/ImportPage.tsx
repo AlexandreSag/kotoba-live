@@ -76,6 +76,15 @@ export function ImportPage() {
   const [target, setTarget] = useState(settings.live.targetLanguage || "none");
   const [bilingual, setBilingual] = useState(settings.live.bilingual);
   const [quality, setQuality] = useState<"fast" | "balanced" | "accurate" | "studio">("balanced");
+  const [whisper, setWhisper] = useState("");
+  const selectWhisper = async () => {
+    try {
+      const dir = await openDialog({ multiple: false, directory: true });
+      if (typeof dir === "string") setWhisper(dir);
+    } catch (err) {
+      toast("error", String(err));
+    }
+  };
   const [gguf, setGguf] = useState(() => localStorage.getItem("kotoba.studio.gguf") ?? "");
   const useStudio = quality === "studio" && target !== "none" &&
     (language === "auto" || baseLanguage(language) !== baseLanguage(target));
@@ -254,16 +263,16 @@ export function ImportPage() {
 
   const effectiveLanguage = language === "auto" ? "auto" : effectiveAsrLanguage(language, script);
   const isAuto = language === "auto";
-  const showScript = !isAuto && baseLanguage(language) === "ja";
+  const showScript = !whisper && !isAuto && baseLanguage(language) === "ja";
 
   const requiredPacks = useMemo(() => {
     const packs: string[] = [];
-    packs.push(...requiredAsrPacks(effectiveLanguage, packList));
+    if (!whisper) packs.push(...requiredAsrPacks(effectiveLanguage, packList));
     if (!isAuto && target !== "none" && !useStudio) {
       packs.push(...requiredTranslationPacks(baseLanguage(effectiveLanguage), baseLanguage(target), packList));
     }
     return Array.from(new Set(packs));
-  }, [effectiveLanguage, isAuto, target, packList, useStudio]);
+  }, [effectiveLanguage, isAuto, target, packList, useStudio, whisper]);
 
   const installedIds = useMemo(() => new Set(models.filter((m) => m.installed).map((m) => m.pack.id)), [models]);
   const missingRequired = requiredPacks.filter((id) => !installedIds.has(id));
@@ -306,6 +315,7 @@ export function ImportPage() {
         threads: settings.live.threads || undefined,
         title: title.trim() || null,
         contextPhrases: phrases,
+        whisperModel: whisper || undefined,
         studioModel: useStudio ? gguf : undefined,
         saveHistory: true,
       });
@@ -560,6 +570,22 @@ export function ImportPage() {
                       disabled={running}
                     />
                   ) : null}
+
+                  <div className="field">
+                    <span className="field-label">ASR</span>
+                    <div className="choice-cards">
+                      <button type="button" className={`choice-card${!whisper ? " is-active" : ""}`}
+                        onClick={() => setWhisper("")} disabled={running}>
+                        <span className="choice-title">TinyASR {!whisper && <Check size={13} />}</span>
+                      </button>
+                      <button type="button" title={whisper} className={`choice-card${whisper ? " is-active" : ""}`}
+                        onClick={() => void selectWhisper()} disabled={running}>
+                        <span className="choice-title">faster-whisper {whisper ? <Check size={13} /> : <FolderOpen size={13} />}</span>
+                        <span className="choice-hint">{whisper ? fileName(whisper) : t("import.whisper.select")}</span>
+                      </button>
+                    </div>
+                    {whisper && <span className="field-hint">{t("import.whisper.requirements")}</span>}
+                  </div>
 
                   <div className="field">
                     <span className="field-label">{t("import.options.quality")}</span>

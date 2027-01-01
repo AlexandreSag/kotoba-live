@@ -93,6 +93,7 @@ TRANSCRIBE OPTIONS:
     --format <srt|vtt|txt|json>  Output format (default: srt)
     --out <path>             Output file (default: <media>.<ext> in current directory)
     --title <text>           Transcript title
+    --whisper <absolute-dir> Use a local faster-whisper model instead of TinyASR
     --studio <absolute.gguf> Direct contextual translation via local llama-server
     --device <auto|cpu|gpu>  Studio device (default: auto)
     --context <phrase>       Context/hotword phrase (repeatable)
@@ -342,6 +343,7 @@ struct TranscribeArgs {
     out: Option<String>,
     title: Option<String>,
     context: Vec<String>,
+    whisper: Option<String>,
     studio: Option<String>,
     device: String,
     no_history: bool,
@@ -359,6 +361,7 @@ fn parse_transcribe_args(args: &[String]) -> Result<TranscribeArgs> {
     let mut out = None;
     let mut title = None;
     let mut context = Vec::new();
+    let mut whisper = None;
     let mut studio = None;
     let mut device = String::from("auto");
     let mut no_history = false;
@@ -394,6 +397,7 @@ fn parse_transcribe_args(args: &[String]) -> Result<TranscribeArgs> {
             }
             "--out" | "-o" => out = Some(arg_value(args, &mut i)?),
             "--title" => title = Some(arg_value(args, &mut i)?),
+            "--whisper" => whisper = Some(arg_value(args, &mut i)?),
             "--studio" => studio = Some(arg_value(args, &mut i)?),
             "--device" => device = arg_value(args, &mut i)?,
             "--context" => context.push(arg_value(args, &mut i)?),
@@ -430,6 +434,7 @@ fn parse_transcribe_args(args: &[String]) -> Result<TranscribeArgs> {
         title,
         context,
         studio,
+        whisper,
         device,
         no_history,
         quiet,
@@ -458,18 +463,32 @@ fn transcribe_pipeline(ctx: &Ctx, a: &TranscribeArgs) -> Result<Transcript> {
     };
     let cancel = AtomicBool::new(false);
     let started = Instant::now();
-    let outcome = kotoba_core::asr::transcribe_blocks(
-        &ctx.store,
-        ff.pcm_blocks(path)?,
-        media.duration_ms,
-        &options,
-        &cancel,
-        &mut |frac| {
-            if !a.quiet {
-                eprint!("\rTranscribing… {:.0}%", frac * 100.0);
-            }
-        },
-    )?;
+    let mut report = |frac: f32| {
+        if !a.quiet {
+            eprint!("\rTranscribing… {:.0}%", frac * 100.0);
+        }
+    };
+    let blocks = ff.pcm_blocks(path)?;
+    let outcome = if let Some(model) = &a.whisper {
+        kotoba_core::whisper::transcribe(
+            Path::new(model),
+            &a.device,
+            blocks,
+            media.duration_ms,
+            &options,
+            &cancel,
+            &mut report,
+        )?
+    } else {
+        kotoba_core::asr::transcribe_blocks(
+            &ctx.store,
+            blocks,
+            media.duration_ms,
+            &options,
+            &cancel,
+            &mut report,
+        )?
+    };
     if !a.quiet {
         eprintln!(
             "\rTranscribed {} segments in {:?} (RTF {:.3}, model load {} ms)",

@@ -393,6 +393,7 @@ export interface TranscribeFileRequest {
   title?: string | null;
   contextPhrases?: string[];
   studioModel?: string;
+  whisperModel?: string;
   saveHistory?: boolean;
 }
 

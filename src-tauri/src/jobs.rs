@@ -42,6 +42,8 @@ pub struct TranscribeFileRequest {
     pub context_phrases: Vec<String>,
     #[serde(default)]
     pub studio_model: Option<String>,
+    #[serde(default)]
+    pub whisper_model: Option<String>,
     #[serde(default = "default_true")]
     pub save_history: bool,
 }
@@ -177,29 +179,40 @@ fn run_file_job_inner(
         context_phrases: request.context_phrases.clone(),
     };
     let mut last_report = 0f32;
-    let t_asr = Instant::now();
-    let outcome = transcribe_blocks(
-        &state.inner.store,
-        blocks,
-        media.duration_ms,
-        &options,
-        cancel.as_ref(),
-        &mut |frac| {
-            if frac >= last_report + 0.01 || frac >= 1.0 {
-                last_report = frac;
-                emit_progress(
-                    app,
-                    job_id,
-                    kotoba_core::JobPhase::Transcribing,
-                    frac,
-                    0.27 + 0.45 * frac,
-                    None,
-                );
-            }
-        },
-    )
+    let mut report = |frac: f32| {
+        if frac >= last_report + 0.01 || frac >= 1.0 {
+            last_report = frac;
+            emit_progress(
+                app,
+                job_id,
+                kotoba_core::JobPhase::Transcribing,
+                frac,
+                0.27 + 0.45 * frac,
+                None,
+            );
+        }
+    };
+    let outcome = if let Some(model) = &request.whisper_model {
+        kotoba_core::whisper::transcribe(
+            Path::new(model),
+            &state.settings().translation.device,
+            blocks,
+            media.duration_ms,
+            &options,
+            cancel.as_ref(),
+            &mut report,
+        )
+    } else {
+        transcribe_blocks(
+            &state.inner.store,
+            blocks,
+            media.duration_ms,
+            &options,
+            cancel.as_ref(),
+            &mut report,
+        )
+    }
     .map_err(ApiError::from)?;
-    let _ = t_asr;
 
     // Build the transcript document.
     let default_title = path

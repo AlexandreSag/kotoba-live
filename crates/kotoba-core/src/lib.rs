@@ -46,3 +46,4 @@ pub fn japanese_script_code(script: &str) -> &'static str {
 }
 pub mod glossary;
 pub mod studio;
+pub mod whisper;
